@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import PostgresDsn, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     database_url: SecretStr
     dev_auth_token: SecretStr | None = None
     dev_auth_role: Literal["viewer", "operator", "admin"] | None = None
+    dev_auth_subject_id: UUID | None = None
     cursor_signing_key: SecretStr
 
     @field_validator("app_env", "dev_auth_role", mode="before")
@@ -58,12 +60,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_dev_auth_scope(self) -> Self:
-        has_token = self.dev_auth_token is not None
-        has_role = self.dev_auth_role is not None
-        if self.app_env not in {"local", "test"} and (has_token or has_role):
-            raise ValueError("DEV_AUTH_TOKEN and DEV_AUTH_ROLE are permitted only in local/test")
-        if has_token != has_role:
-            raise ValueError("DEV_AUTH_TOKEN and DEV_AUTH_ROLE must be configured together")
+        fields = (self.dev_auth_token, self.dev_auth_role, self.dev_auth_subject_id)
+        if any(value is not None for value in fields):
+            names = "DEV_AUTH_TOKEN, DEV_AUTH_ROLE and DEV_AUTH_SUBJECT_ID"
+            if self.app_env not in {"local", "test"}:
+                raise ValueError(f"{names} are permitted only in local/test")
+            if any(value is None for value in fields):
+                raise ValueError(f"{names} must be configured together")
         return self
 
 

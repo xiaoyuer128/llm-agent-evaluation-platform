@@ -1,6 +1,7 @@
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from pydantic import SecretStr, ValidationError
@@ -13,12 +14,14 @@ _ENV_KEYS = {
     "DATABASE_URL",
     "DEV_AUTH_TOKEN",
     "DEV_AUTH_ROLE",
+    "DEV_AUTH_SUBJECT_ID",
     "CURSOR_SIGNING_KEY",
 }
 _DATABASE_PASSWORD = "example-db-password"
 _DATABASE_URL = f"postgresql+psycopg://app:{_DATABASE_PASSWORD}@127.0.0.1:5432/llm_eval"
 _CURSOR_KEY = "example-cursor-signing-key"
 _DEV_TOKEN = "example-dev-identity-token"
+_DEV_SUBJECT = str(UUID(int=1))
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +43,7 @@ def test_system_environment_and_case_normalization(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("DEV_AUTH_ROLE", " Operator ")
     monkeypatch.setenv("DEV_AUTH_TOKEN", _DEV_TOKEN)
+    monkeypatch.setenv("DEV_AUTH_SUBJECT_ID", _DEV_SUBJECT)
     monkeypatch.setenv("M102_UNRELATED_ENV", "ignored")
 
     settings = Settings()
@@ -50,6 +54,7 @@ def test_system_environment_and_case_normalization(monkeypatch: pytest.MonkeyPat
     assert settings.database_url.get_secret_value() == _DATABASE_URL
     assert settings.cursor_signing_key.get_secret_value() == _CURSOR_KEY
     assert settings.dev_auth_token == SecretStr(_DEV_TOKEN)
+    assert settings.dev_auth_subject_id == UUID(_DEV_SUBJECT)
     assert not hasattr(settings, "m102_unrelated_env")
 
 
@@ -82,9 +87,7 @@ def test_dotenv_in_working_directory_is_not_loaded(
 
 
 @pytest.mark.parametrize("name", ["APP_ENV", "DATABASE_URL", "CURSOR_SIGNING_KEY"])
-def test_missing_required_setting_is_identified(
-    name: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_missing_required_setting_is_identified(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(name)
 
     with pytest.raises(SettingsError, match=name) as error:
@@ -102,6 +105,7 @@ def test_missing_required_setting_is_identified(
         ("DEV_AUTH_ROLE", "root"),
         ("DATABASE_URL", "sqlite:///invalid"),
         ("DEV_AUTH_TOKEN", "   "),
+        ("DEV_AUTH_SUBJECT_ID", "not-a-uuid"),
         ("CURSOR_SIGNING_KEY", "   "),
     ],
 )
@@ -124,6 +128,7 @@ def test_local_and_test_allow_explicit_development_identity(
 
     monkeypatch.setenv("DEV_AUTH_ROLE", "viewer")
     monkeypatch.setenv("DEV_AUTH_TOKEN", _DEV_TOKEN)
+    monkeypatch.setenv("DEV_AUTH_SUBJECT_ID", _DEV_SUBJECT)
     settings = Settings()
 
     assert settings.dev_auth_role == "viewer"
@@ -136,7 +141,12 @@ def test_local_and_test_allow_explicit_development_identity(
     [
         {"DEV_AUTH_TOKEN": _DEV_TOKEN},
         {"DEV_AUTH_ROLE": "admin"},
-        {"DEV_AUTH_TOKEN": _DEV_TOKEN, "DEV_AUTH_ROLE": "admin"},
+        {"DEV_AUTH_SUBJECT_ID": _DEV_SUBJECT},
+        {
+            "DEV_AUTH_TOKEN": _DEV_TOKEN,
+            "DEV_AUTH_ROLE": "admin",
+            "DEV_AUTH_SUBJECT_ID": _DEV_SUBJECT,
+        },
     ],
 )
 def test_deployed_environments_reject_any_development_identity(
@@ -151,11 +161,17 @@ def test_deployed_environments_reject_any_development_identity(
         get_settings()
 
 
-@pytest.mark.parametrize("name", ["DEV_AUTH_TOKEN", "DEV_AUTH_ROLE"])
-def test_development_identity_requires_both_values(
+@pytest.mark.parametrize("name", ["DEV_AUTH_TOKEN", "DEV_AUTH_ROLE", "DEV_AUTH_SUBJECT_ID"])
+def test_development_identity_requires_all_values(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(name, _DEV_TOKEN if name == "DEV_AUTH_TOKEN" else "admin")
+    for key, value in {
+        "DEV_AUTH_TOKEN": _DEV_TOKEN,
+        "DEV_AUTH_ROLE": "admin",
+        "DEV_AUTH_SUBJECT_ID": _DEV_SUBJECT,
+    }.items():
+        if key != name:
+            monkeypatch.setenv(key, value)
 
     with pytest.raises(SettingsError, match="must be configured together"):
         get_settings()
@@ -164,6 +180,7 @@ def test_development_identity_requires_both_values(
 def test_secrets_are_masked_in_repr_and_json(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEV_AUTH_TOKEN", _DEV_TOKEN)
     monkeypatch.setenv("DEV_AUTH_ROLE", "operator")
+    monkeypatch.setenv("DEV_AUTH_SUBJECT_ID", _DEV_SUBJECT)
     settings = Settings()
 
     for field in ("database_url", "dev_auth_token", "cursor_signing_key"):

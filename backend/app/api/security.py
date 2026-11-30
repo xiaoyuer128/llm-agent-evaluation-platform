@@ -1,7 +1,9 @@
 """Opt-in development Bearer authentication and role dependencies."""
 
 import hmac
+from dataclasses import dataclass
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,6 +15,12 @@ from backend.app.core.settings import Settings
 type Role = Literal["viewer", "operator", "admin"]
 
 bearer_scheme = HTTPBearer(scheme_name="BearerAuth", auto_error=False)
+
+
+@dataclass(frozen=True)
+class Principal:
+    subject_id: UUID
+    role: Role
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -39,6 +47,7 @@ def get_current_role(
         or settings.app_env not in {"local", "test"}
         or token is None
         or role is None
+        or settings.dev_auth_subject_id is None
         or not hmac.compare_digest(
             credentials.credentials.encode("utf-8"),
             token.get_secret_value().encode("utf-8"),
@@ -46,6 +55,15 @@ def get_current_role(
     ):
         raise InvalidTokenError()
     return role
+
+
+def get_current_principal(
+    role: Annotated[Role, Depends(get_current_role)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> Principal:
+    if settings.dev_auth_subject_id is None:
+        raise InvalidTokenError()
+    return Principal(settings.dev_auth_subject_id, role)
 
 
 def require_viewer(role: Annotated[Role, Depends(get_current_role)]) -> Role:

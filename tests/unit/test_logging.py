@@ -204,11 +204,16 @@ def test_configured_secrets_are_redacted_even_without_a_label(
         database_url="postgresql://app:example%2Fhidden@127.0.0.1/db",
         dev_auth_role="operator",
         dev_auth_token="opaque-dev-secret",
+        dev_auth_subject_id=UUID(int=1),
         cursor_signing_key="opaque-signing-secret",
     )
     configure_logging(settings=settings)
     isolated_backend_logger.debug(
-        "%s %s %s %s", "example/hidden", "example%2Fhidden", "opaque-dev-secret", "opaque-signing-secret"
+        "%s %s %s %s",
+        "example/hidden",
+        "example%2Fhidden",
+        "opaque-dev-secret",
+        "opaque-signing-secret",
     )
     isolated_backend_logger.info(settings)
     configure_logging("INFO")

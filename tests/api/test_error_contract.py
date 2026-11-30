@@ -1,5 +1,6 @@
 import logging
 from typing import Annotated, Literal
+from uuid import UUID
 
 import httpx
 import pytest
@@ -31,6 +32,7 @@ def make_settings(
         cursor_signing_key="test-only-cursor-signing-key",
         dev_auth_token=_FIXTURE_TOKEN if role is not None else None,
         dev_auth_role=role,
+        dev_auth_subject_id=UUID(int=1) if role is not None else None,
     )
 
 

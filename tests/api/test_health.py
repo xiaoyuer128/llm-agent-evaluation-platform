@@ -22,6 +22,7 @@ def settings() -> Settings:
         cursor_signing_key="test-only-cursor-key",
         dev_auth_token=None,
         dev_auth_role=None,
+        dev_auth_subject_id=None,
     )
 
 
@@ -109,6 +110,7 @@ def test_production_readiness_stays_closed_without_production_auth(
         cursor_signing_key=settings.cursor_signing_key,
         dev_auth_token=None,
         dev_auth_role=None,
+        dev_auth_subject_id=None,
     )
     check = Mock(return_value=True)
     with TestClient(create_app(settings=production_settings, readiness_check=check)) as client:
@@ -195,7 +197,15 @@ def test_swagger_and_openapi_are_public(settings: Settings) -> None:
     assert "X-Request-ID" in swagger.headers
     assert "X-Request-ID" in schema.headers
     document = schema.json()
-    assert set(document["paths"]) == {"/health/live", "/health/ready"}
+    assert set(document["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/v1/datasets",
+        "/api/v1/datasets/{dataset_id}/versions",
+        "/api/v1/datasets/{dataset_id}/versions/{version_id}/items:import",
+        "/api/v1/datasets/{dataset_id}/versions/{version_id}:publish",
+        "/api/v1/datasets/{dataset_id}:archive",
+    }
     assert document["components"]["securitySchemes"]["BearerAuth"] == {
         "type": "http",
         "scheme": "bearer",
