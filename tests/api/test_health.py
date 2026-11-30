@@ -205,6 +205,8 @@ def test_swagger_and_openapi_are_public(settings: Settings) -> None:
         "/api/v1/datasets/{dataset_id}/versions/{version_id}/items:import",
         "/api/v1/datasets/{dataset_id}/versions/{version_id}:publish",
         "/api/v1/datasets/{dataset_id}:archive",
+        "/api/v1/model-configs",
+        "/api/v1/model-configs/{config_id}:disable",
     }
     assert document["components"]["securitySchemes"]["BearerAuth"] == {
         "type": "http",
