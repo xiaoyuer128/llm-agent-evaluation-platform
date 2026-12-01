@@ -346,6 +346,7 @@ def test_t03_import_publish_lock_order_checksum_and_immutability(
             ver,
             workspace_id=LEGACY_WORKSPACE_ID,
             actor_id=_ACTOR,
+            actor_kind="dev_bearer",
             request_id="first-publication",
         )
 
@@ -407,6 +408,7 @@ def test_t03_failed_audit_insertion_rolls_back_publication(
                 ver,
                 workspace_id=LEGACY_WORKSPACE_ID,
                 actor_id=_ACTOR,
+                actor_kind="dev_bearer",
                 request_id="safe",
             )
         assert not session.in_transaction()
@@ -433,6 +435,7 @@ def test_t03_archive_serializes_against_import_and_retains_history(
             prior,
             workspace_id=LEGACY_WORKSPACE_ID,
             actor_id=_ACTOR,
+            actor_kind="dev_bearer",
             request_id="archive-test",
         )
         draft = service.create_version(session, ds, workspace_id=LEGACY_WORKSPACE_ID)

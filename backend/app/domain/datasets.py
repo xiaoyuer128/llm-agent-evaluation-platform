@@ -1,9 +1,6 @@
 """Dataset transactions, JSONL validation, and signed pagination."""
 
-import base64
-import binascii
 import hashlib
-import hmac
 import json
 import math
 from collections.abc import AsyncIterable, Sequence
@@ -16,8 +13,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.db import datasets as repository
-from backend.app.db.audit import append_audit_event
+from backend.app.db.audit import ActorKind, append_audit_event
 from backend.app.db.models import Dataset, DatasetVersion
+from backend.app.domain.cursors import decode_cursor, encode_cursor
 from backend.app.schemas.datasets import (
     AgentSample,
     DatasetCreate,
@@ -286,6 +284,7 @@ def publish_version(
     *,
     workspace_id: UUID,
     actor_id: UUID,
+    actor_kind: ActorKind,
     request_id: str,
 ) -> VersionSummary:
     with session.begin():
@@ -328,6 +327,7 @@ def publish_version(
             session,
             workspace_id=workspace_id,
             actor_id=actor_id,
+            actor_kind=actor_kind,
             action="dataset_version.published",
             resource_type="dataset_version",
             resource_id=version_id,
@@ -345,41 +345,6 @@ def archive_dataset(session: Session, dataset_id: UUID, *, workspace_id: UUID) -
         return DatasetSummary.model_validate(dataset)
 
 
-def _compact_json(value: Any) -> bytes:
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-
-
-def _sign(key: str, binding: Sequence[Any], data: bytes) -> bytes:
-    return hmac.digest(key.encode("utf-8"), _compact_json(binding) + b"\0" + data, "sha256")
-
-
-def _b64encode(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
-
-
-def _encode_cursor(key: str, binding: Sequence[Any], position: list[Any]) -> str:
-    data = _compact_json([1, *position])
-    return _b64encode(data + _sign(key, binding, data))
-
-
-def _decode_cursor(key: str, binding: Sequence[Any], cursor: str) -> list[Any]:
-    try:
-        if not cursor or len(cursor) > 512:
-            raise ValueError
-        decoded = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
-        data, signature = decoded[:-32], decoded[-32:]
-        if _b64encode(decoded) != cursor or not hmac.compare_digest(
-            signature, _sign(key, binding, data)
-        ):
-            raise ValueError
-        payload = json.loads(data)
-        if not isinstance(payload, list) or not payload or payload[0] != 1:
-            raise ValueError
-        return payload[1:]
-    except (ValueError, binascii.Error):
-        raise DatasetError("INVALID_CURSOR") from None
-
-
 def list_datasets(
     session: Session,
     *,
@@ -395,7 +360,7 @@ def list_datasets(
     before = None
     if cursor is not None:
         try:
-            raw_time, raw_id = _decode_cursor(signing_key, binding, cursor)
+            raw_time, raw_id = decode_cursor(signing_key, binding, cursor)
             timestamp = datetime.fromisoformat(raw_time)
             if timestamp.tzinfo is None:
                 raise ValueError
@@ -413,7 +378,7 @@ def list_datasets(
         )
         last = rows[limit - 1] if len(rows) > limit else None
         next_cursor = (
-            _encode_cursor(
+            encode_cursor(
                 signing_key,
                 binding,
                 [last.created_at.astimezone(UTC).isoformat(), str(last.id)],
@@ -448,7 +413,10 @@ def list_versions(
         _dataset(session, workspace_id, dataset_id)
         before = None
         if cursor is not None:
-            position = _decode_cursor(signing_key, binding, cursor)
+            try:
+                position = decode_cursor(signing_key, binding, cursor)
+            except ValueError:
+                raise DatasetError("INVALID_CURSOR") from None
             if len(position) != 1 or type(position[0]) is not int or position[0] < 1:
                 raise DatasetError("INVALID_CURSOR")
             before = position[0]
@@ -456,7 +424,7 @@ def list_versions(
             session, workspace_id, dataset_id, before=before, limit=limit + 1
         )
         next_cursor = (
-            _encode_cursor(
+            encode_cursor(
                 signing_key,
                 binding,
                 [rows[limit - 1].version_no],

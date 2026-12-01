@@ -33,7 +33,10 @@ class RequestIDMiddleware:
         async def send_with_request_id(message: Message) -> None:
             nonlocal response_started
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)[_REQUEST_ID_HEADER] = request_id
+                headers = MutableHeaders(scope=message)
+                headers[_REQUEST_ID_HEADER] = request_id
+                if scope["path"].startswith("/api/v1/auth/"):
+                    headers["Cache-Control"] = "no-store"
                 response_started = True
             await send(message)
 
