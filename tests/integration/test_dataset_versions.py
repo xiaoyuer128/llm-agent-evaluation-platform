@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.settings import Settings
 from backend.app.db.models import AuditEvent, Dataset, DatasetItem, DatasetVersion
+from backend.app.db.workspaces import LEGACY_WORKSPACE_ID
 from backend.app.domain import datasets as service
 from backend.app.main import create_app
 from backend.app.schemas.datasets import DatasetCreate
@@ -23,7 +24,11 @@ from backend.app.schemas.datasets import DatasetCreate
 pytestmark = pytest.mark.integration
 _ROOT = "/api/v1/datasets"
 _ACTOR = UUID(int=23)
-_HEADER = {"Authorization": "Bearer test-only-integration-token", "X-Request-ID": "dataset-pg"}
+_HEADER = {
+    "Authorization": "Bearer test-only-integration-token",
+    "X-Request-ID": "dataset-pg",
+    "X-Workspace-ID": str(LEGACY_WORKSPACE_ID),
+}
 _NDJSON = _HEADER | {"Content-Type": "application/x-ndjson"}
 
 
@@ -56,6 +61,7 @@ def api(pg: Engine, isolated_database: tuple[Settings, Engine]) -> Iterator[Test
         dev_auth_token="test-only-integration-token",
         dev_auth_role="operator",
         dev_auth_subject_id=_ACTOR,
+        dev_auth_workspace_id=LEGACY_WORKSPACE_ID,
     )
     with TestClient(create_app(settings=settings, enable_database_readiness=True)) as client:
         yield client
@@ -63,8 +69,13 @@ def api(pg: Engine, isolated_database: tuple[Settings, Engine]) -> Iterator[Test
 
 def create_version(engine: Engine, label: str) -> tuple[UUID, UUID]:
     with Session(engine, expire_on_commit=False) as session:
-        dataset = service.create_dataset(session, DatasetCreate(name=label, kind="llm"), _ACTOR)
-        version = service.create_version(session, dataset.id)
+        dataset = service.create_dataset(
+            session,
+            DatasetCreate(name=label, kind="llm"),
+            workspace_id=LEGACY_WORKSPACE_ID,
+            actor_id=_ACTOR,
+        )
+        version = service.create_version(session, dataset.id, workspace_id=LEGACY_WORKSPACE_ID)
     return dataset.id, version.id
 
 
@@ -163,10 +174,20 @@ def test_t02_conflicting_name_and_postgresql_cursor_tie_break(pg: Engine, api: T
     with Session(pg) as session, session.begin():
         # now() is constant in a transaction; UUID is the only ordering tie-breaker.
         first = service.repository.add_dataset(
-            session, name="same-time-a", kind="llm", description="", actor_id=_ACTOR
+            session,
+            name="same-time-a",
+            kind="llm",
+            description="",
+            actor_id=_ACTOR,
+            workspace_id=LEGACY_WORKSPACE_ID,
         )
         second = service.repository.add_dataset(
-            session, name="same-time-b", kind="llm", description="", actor_id=_ACTOR
+            session,
+            name="same-time-b",
+            kind="llm",
+            description="",
+            actor_id=_ACTOR,
+            workspace_id=LEGACY_WORKSPACE_ID,
         )
         assert first.created_at == second.created_at
         expected = [str(value) for value in sorted((first.id, second.id), reverse=True)]
@@ -184,14 +205,21 @@ def test_t02_database_constraint_rolls_back_entire_batch(
     ds, ver = create_version(pg, "rollback")
     original = service.repository.insert_items
 
-    def break_last_row(session: Session, records: list[dict]) -> None:
+    def break_last_row(session: Session, workspace_id: UUID, records: list[dict]) -> None:
         records[-1]["ordinal"] = -1
-        original(session, records)
+        original(session, workspace_id, records)
 
     monkeypatch.setattr(service.repository, "insert_items", break_last_row)
     with Session(pg) as session:
         with pytest.raises(service.DatasetError, match="DATASET_IMPORT_INVALID"):
-            service.import_version(session, ds, ver, [row("one"), row("two")], dry_run=False)
+            service.import_version(
+                session,
+                ds,
+                ver,
+                [row("one"), row("two")],
+                workspace_id=LEGACY_WORKSPACE_ID,
+                dry_run=False,
+            )
         assert not session.in_transaction()
     assert db_items(pg, ver) == []
     assert stored_count(pg, ver) == 0
@@ -212,13 +240,13 @@ def race(
     sessions: list[Session] = []
 
     def controlled_lock(
-        session: Session, dataset_id: UUID, *, lock: bool = False
+        session: Session, workspace_id: UUID, dataset_id: UUID, *, lock: bool = False
     ) -> Dataset | None:
         side = session.info["race_side"]
         if lock and side == "second":
             pids[side] = session.scalar(text("SELECT pg_backend_pid()"))
             second_entered.set()
-        dataset = original(session, dataset_id, lock=lock)
+        dataset = original(session, workspace_id, dataset_id, lock=lock)
         if lock and side == "first":
             pids[side] = session.scalar(text("SELECT pg_backend_pid()"))
             first_locked.set()
@@ -268,9 +296,16 @@ def test_t03_parallel_duplicate_import_rechecks_after_lock_and_keeps_no_partial_
     first, second = race(
         pg,
         monkeypatch,
-        lambda session: service.import_version(session, ds, ver, [row("same")], dry_run=False),
         lambda session: service.import_version(
-            session, ds, ver, [row("fresh"), row("same")], dry_run=False
+            session, ds, ver, [row("same")], workspace_id=LEGACY_WORKSPACE_ID, dry_run=False
+        ),
+        lambda session: service.import_version(
+            session,
+            ds,
+            ver,
+            [row("fresh"), row("same")],
+            workspace_id=LEGACY_WORKSPACE_ID,
+            dry_run=False,
         ),
     )
     assert first.inserted_count == 1
@@ -290,14 +325,28 @@ def test_t03_import_publish_lock_order_checksum_and_immutability(
 ) -> None:
     ds, ver = create_version(pg, "publish")
     with Session(pg) as session:
-        service.import_version(session, ds, ver, [row("old")], dry_run=False)
+        service.import_version(
+            session, ds, ver, [row("old")], workspace_id=LEGACY_WORKSPACE_ID, dry_run=False
+        )
 
     def import_next(session: Session):
-        return service.import_version(session, ds, ver, [row("one"), row("two")], dry_run=False)
+        return service.import_version(
+            session,
+            ds,
+            ver,
+            [row("one"), row("two")],
+            workspace_id=LEGACY_WORKSPACE_ID,
+            dry_run=False,
+        )
 
     def publish(session: Session):
         return service.publish_version(
-            session, ds, ver, actor_id=_ACTOR, request_id="first-publication"
+            session,
+            ds,
+            ver,
+            workspace_id=LEGACY_WORKSPACE_ID,
+            actor_id=_ACTOR,
+            request_id="first-publication",
         )
 
     if publish_first:
@@ -332,6 +381,7 @@ def test_t03_import_publish_lock_order_checksum_and_immutability(
         assert len(events) == 1
         assert events[0].action == "dataset_version.published"
         assert events[0].actor_id == _ACTOR
+        assert events[0].workspace_id == LEGACY_WORKSPACE_ID
         assert events[0].request_id == "first-publication"
 
 
@@ -346,10 +396,19 @@ def test_t03_failed_audit_insertion_rolls_back_publication(
         original(session, **event)
 
     with Session(pg) as session:
-        service.import_version(session, ds, ver, [row("sample")], dry_run=False)
+        service.import_version(
+            session, ds, ver, [row("sample")], workspace_id=LEGACY_WORKSPACE_ID, dry_run=False
+        )
         monkeypatch.setattr(service, "append_audit_event", bad_audit)
         with pytest.raises(IntegrityError):
-            service.publish_version(session, ds, ver, actor_id=_ACTOR, request_id="safe")
+            service.publish_version(
+                session,
+                ds,
+                ver,
+                workspace_id=LEGACY_WORKSPACE_ID,
+                actor_id=_ACTOR,
+                request_id="safe",
+            )
         assert not session.in_transaction()
         version = session.get(DatasetVersion, ver)
         assert (
@@ -365,15 +424,29 @@ def test_t03_archive_serializes_against_import_and_retains_history(
 ) -> None:
     ds, prior = create_version(pg, "archive")
     with Session(pg) as session:
-        service.import_version(session, ds, prior, [row("historical")], dry_run=False)
-        service.publish_version(session, ds, prior, actor_id=_ACTOR, request_id="archive-test")
-        draft = service.create_version(session, ds)
+        service.import_version(
+            session, ds, prior, [row("historical")], workspace_id=LEGACY_WORKSPACE_ID, dry_run=False
+        )
+        service.publish_version(
+            session,
+            ds,
+            prior,
+            workspace_id=LEGACY_WORKSPACE_ID,
+            actor_id=_ACTOR,
+            request_id="archive-test",
+        )
+        draft = service.create_version(session, ds, workspace_id=LEGACY_WORKSPACE_ID)
     archived, imported = race(
         pg,
         monkeypatch,
-        lambda session: service.archive_dataset(session, ds),
+        lambda session: service.archive_dataset(session, ds, workspace_id=LEGACY_WORKSPACE_ID),
         lambda session: service.import_version(
-            session, ds, draft.id, [row("blocked")], dry_run=False
+            session,
+            ds,
+            draft.id,
+            [row("blocked")],
+            workspace_id=LEGACY_WORKSPACE_ID,
+            dry_run=False,
         ),
     )
     assert archived.archived_at is not None
@@ -402,7 +475,7 @@ def test_t03_parallel_version_creation_allocates_serial_numbers(
     first, second = race(
         pg,
         monkeypatch,
-        lambda session: service.create_version(session, ds),
-        lambda session: service.create_version(session, ds),
+        lambda session: service.create_version(session, ds, workspace_id=LEGACY_WORKSPACE_ID),
+        lambda session: service.create_version(session, ds, workspace_id=LEGACY_WORKSPACE_ID),
     )
     assert [first.version_no, second.version_no] == [2, 3]

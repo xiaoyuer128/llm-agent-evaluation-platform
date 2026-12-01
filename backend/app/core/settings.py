@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     dev_auth_token: SecretStr | None = None
     dev_auth_role: Literal["viewer", "operator", "admin"] | None = None
     dev_auth_subject_id: UUID | None = None
+    dev_auth_workspace_id: UUID | None = None
     cursor_signing_key: SecretStr
 
     @field_validator("app_env", "dev_auth_role", mode="before")
@@ -60,6 +61,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_dev_auth_scope(self) -> Self:
+        if self.dev_auth_workspace_id is not None and self.app_env not in {"local", "test"}:
+            raise ValueError("DEV_AUTH_WORKSPACE_ID is permitted only in local/test")
         fields = (self.dev_auth_token, self.dev_auth_role, self.dev_auth_subject_id)
         if any(value is not None for value in fields):
             names = "DEV_AUTH_TOKEN, DEV_AUTH_ROLE and DEV_AUTH_SUBJECT_ID"

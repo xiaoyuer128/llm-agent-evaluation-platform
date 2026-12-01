@@ -1,4 +1,4 @@
-"""The five core relations introduced in the first M1 migration."""
+"""Workspace ownership and the five core relations."""
 
 from datetime import datetime
 from typing import Any
@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     Text,
@@ -21,10 +22,34 @@ from sqlalchemy.orm import Mapped, mapped_column
 from backend.app.db.base import Base
 
 
-class Dataset(Base):
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid, primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+class WorkspaceScoped:
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="RESTRICT"))
+
+
+class Dataset(WorkspaceScoped, Base):
     __tablename__ = "datasets"
     __table_args__ = (
-        UniqueConstraint("name"),
+        UniqueConstraint("workspace_id", "id", name="uq_datasets_workspace_id_id"),
+        UniqueConstraint("workspace_id", "name", name="uq_datasets_workspace_id_name"),
+        Index(
+            "ix_datasets_workspace_created_at",
+            "workspace_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
         CheckConstraint("char_length(btrim(name)) > 0", name="name_nonblank"),
         CheckConstraint("kind IN ('llm', 'agent')", name="kind"),
     )
@@ -42,11 +67,21 @@ class Dataset(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class DatasetVersion(Base):
+class DatasetVersion(WorkspaceScoped, Base):
     __tablename__ = "dataset_versions"
     __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_dataset_versions_workspace_id_id"),
         UniqueConstraint(
-            "dataset_id", "version_no", name="uq_dataset_versions_dataset_id_version_no"
+            "workspace_id",
+            "dataset_id",
+            "version_no",
+            name="uq_dataset_versions_workspace_dataset_version",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "dataset_id"],
+            ["datasets.workspace_id", "datasets.id"],
+            name="fk_dataset_versions_workspace_datasets",
+            ondelete="RESTRICT",
         ),
         CheckConstraint("version_no > 0", name="version_no_positive"),
         CheckConstraint("item_count >= 0", name="item_count_nonnegative"),
@@ -63,7 +98,7 @@ class DatasetVersion(Base):
     id: Mapped[UUID] = mapped_column(
         Uuid, primary_key=True, server_default=text("gen_random_uuid()")
     )
-    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id", ondelete="RESTRICT"))
+    dataset_id: Mapped[UUID] = mapped_column(Uuid)
     version_no: Mapped[int]
     status: Mapped[str] = mapped_column(String(9), server_default="draft")
     checksum: Mapped[str | None] = mapped_column(String(64))
@@ -74,16 +109,29 @@ class DatasetVersion(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class DatasetItem(Base):
+class DatasetItem(WorkspaceScoped, Base):
     __tablename__ = "dataset_items"
     __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_dataset_items_workspace_id_id"),
         UniqueConstraint(
-            "dataset_version_id", "case_key", name="uq_dataset_items_dataset_version_id_case_key"
+            "workspace_id",
+            "dataset_version_id",
+            "case_key",
+            name="uq_dataset_items_workspace_version_case_key",
         ),
         UniqueConstraint(
-            "dataset_version_id", "ordinal", name="uq_dataset_items_dataset_version_id_ordinal"
+            "workspace_id",
+            "dataset_version_id",
+            "ordinal",
+            name="uq_dataset_items_workspace_version_ordinal",
         ),
         UniqueConstraint("id", "dataset_version_id", name="uq_dataset_items_id_dataset_version_id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "dataset_version_id"],
+            ["dataset_versions.workspace_id", "dataset_versions.id"],
+            name="fk_dataset_items_workspace_dataset_versions",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint("char_length(btrim(case_key)) > 0", name="case_key_nonblank"),
         CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
         CheckConstraint("jsonb_typeof(input) = 'object'", name="input_object"),
@@ -93,9 +141,7 @@ class DatasetItem(Base):
     id: Mapped[UUID] = mapped_column(
         Uuid, primary_key=True, server_default=text("gen_random_uuid()")
     )
-    dataset_version_id: Mapped[UUID] = mapped_column(
-        ForeignKey("dataset_versions.id", ondelete="RESTRICT")
-    )
+    dataset_version_id: Mapped[UUID] = mapped_column(Uuid)
     case_key: Mapped[str] = mapped_column(String(128))
     ordinal: Mapped[int]
     input: Mapped[dict[str, Any]] = mapped_column(JSONB(none_as_null=True))
@@ -106,10 +152,22 @@ class DatasetItem(Base):
     )
 
 
-class ModelConfig(Base):
+class ModelConfig(WorkspaceScoped, Base):
     __tablename__ = "model_configs"
     __table_args__ = (
-        UniqueConstraint("config_key", "revision", name="uq_model_configs_config_key_revision"),
+        UniqueConstraint("workspace_id", "id", name="uq_model_configs_workspace_id_id"),
+        UniqueConstraint(
+            "workspace_id",
+            "config_key",
+            "revision",
+            name="uq_model_configs_workspace_id_config_key_revision",
+        ),
+        Index(
+            "ix_model_configs_workspace_created_at",
+            "workspace_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
         CheckConstraint("char_length(btrim(config_key)) > 0", name="config_key_nonblank"),
         CheckConstraint("revision > 0", name="revision_positive"),
         CheckConstraint("kind IN ('llm', 'agent')", name="kind"),
@@ -143,15 +201,17 @@ class ModelConfig(Base):
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class AuditEvent(Base):
+class AuditEvent(WorkspaceScoped, Base):
     __tablename__ = "audit_events"
     __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_audit_events_workspace_id_id"),
         CheckConstraint("char_length(btrim(action)) > 0", name="action_nonblank"),
         CheckConstraint("char_length(btrim(resource_type)) > 0", name="resource_type_nonblank"),
         CheckConstraint("char_length(btrim(request_id)) > 0", name="request_id_nonblank"),
         CheckConstraint("jsonb_typeof(metadata) = 'object'", name="metadata_object"),
         Index(
-            "ix_audit_events_resource_created_at",
+            "ix_audit_events_workspace_resource_created_at",
+            "workspace_id",
             "resource_type",
             "resource_id",
             "created_at",

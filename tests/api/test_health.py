@@ -214,3 +214,12 @@ def test_swagger_and_openapi_are_public(settings: Settings) -> None:
     }
     assert "security" not in document
     assert "503" in document["paths"]["/health/ready"]["get"]["responses"]
+    for path, operations in document["paths"].items():
+        if path.startswith("/api/v1/"):
+            for operation in operations.values():
+                header = next(
+                    param for param in operation["parameters"] if param["name"] == "X-Workspace-ID"
+                )
+                assert header["in"] == "header" and header["required"]
+                assert header["schema"]["format"] == "uuid"
+                assert {"401", "404", "422", "503"} <= operation["responses"].keys()

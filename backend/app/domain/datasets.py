@@ -140,18 +140,20 @@ def _parse_rows(kind: str, lines: Sequence[bytes]) -> list[LLMSample | AgentSamp
     return rows
 
 
-def _dataset(session: Session, dataset_id: UUID, *, lock: bool = False) -> Dataset:
-    dataset = repository.get_dataset(session, dataset_id, lock=lock)
+def _dataset(
+    session: Session, workspace_id: UUID, dataset_id: UUID, *, lock: bool = False
+) -> Dataset:
+    dataset = repository.get_dataset(session, workspace_id, dataset_id, lock=lock)
     if dataset is None:
         raise DatasetError("RESOURCE_NOT_FOUND")
     return dataset
 
 
 def _dataset_version(
-    session: Session, dataset_id: UUID, version_id: UUID, *, lock: bool = False
+    session: Session, workspace_id: UUID, dataset_id: UUID, version_id: UUID, *, lock: bool = False
 ) -> tuple[Dataset, DatasetVersion]:
-    dataset = _dataset(session, dataset_id, lock=lock)
-    version = repository.get_version(session, dataset_id, version_id, lock=lock)
+    dataset = _dataset(session, workspace_id, dataset_id, lock=lock)
+    version = repository.get_version(session, workspace_id, dataset_id, version_id, lock=lock)
     if version is None:
         raise DatasetError("RESOURCE_NOT_FOUND")
     return dataset, version
@@ -172,11 +174,14 @@ def _constraint_name(error: IntegrityError) -> str | None:
     return getattr(getattr(error.orig, "diag", None), "constraint_name", None)
 
 
-def create_dataset(session: Session, payload: DatasetCreate, actor_id: UUID) -> DatasetSummary:
+def create_dataset(
+    session: Session, payload: DatasetCreate, *, workspace_id: UUID, actor_id: UUID
+) -> DatasetSummary:
     try:
         with session.begin():
             row = repository.add_dataset(
                 session,
+                workspace_id=workspace_id,
                 name=payload.name,
                 kind=payload.kind,
                 description=payload.description,
@@ -184,21 +189,25 @@ def create_dataset(session: Session, payload: DatasetCreate, actor_id: UUID) -> 
             )
             return DatasetSummary.model_validate(row)
     except IntegrityError as error:
-        if _constraint_name(error) == "uq_datasets_name":
+        if _constraint_name(error) == "uq_datasets_workspace_id_name":
             raise DatasetError("DATASET_NAME_CONFLICT") from None
         raise
 
 
-def create_version(session: Session, dataset_id: UUID) -> VersionSummary:
+def create_version(session: Session, dataset_id: UUID, *, workspace_id: UUID) -> VersionSummary:
     with session.begin():
-        _check_active(_dataset(session, dataset_id, lock=True))
-        return VersionSummary.model_validate(repository.add_version(session, dataset_id))
+        _check_active(_dataset(session, workspace_id, dataset_id, lock=True))
+        return VersionSummary.model_validate(
+            repository.add_version(session, workspace_id, dataset_id)
+        )
 
 
 def _check_existing_keys(
-    session: Session, version_id: UUID, rows: Sequence[LLMSample | AgentSample]
+    session: Session, workspace_id: UUID, version_id: UUID, rows: Sequence[LLMSample | AgentSample]
 ) -> None:
-    existing = repository.existing_keys(session, version_id, [row.case_key for row in rows])
+    existing = repository.existing_keys(
+        session, workspace_id, version_id, [row.case_key for row in rows]
+    )
     issues = [
         _json_issue(line_no, "case_key", "duplicate")
         for line_no, row in enumerate(rows, 1)
@@ -214,24 +223,28 @@ def import_version(
     version_id: UUID,
     lines: Sequence[bytes],
     *,
+    workspace_id: UUID,
     dry_run: bool,
 ) -> ImportSummary:
     with session.begin():
-        dataset, version = _dataset_version(session, dataset_id, version_id)
+        dataset, version = _dataset_version(session, workspace_id, dataset_id, version_id)
         _check_draft(dataset, version)
         kind = dataset.kind
     rows = _parse_rows(kind, lines)
 
     try:
         with session.begin():
-            dataset, version = _dataset_version(session, dataset_id, version_id, lock=True)
+            dataset, version = _dataset_version(
+                session, workspace_id, dataset_id, version_id, lock=True
+            )
             _check_draft(dataset, version)
-            _check_existing_keys(session, version_id, rows)
-            count, next_ordinal = repository.item_inventory(session, version_id)
+            _check_existing_keys(session, workspace_id, version_id, rows)
+            count, next_ordinal = repository.item_inventory(session, workspace_id, version_id)
             inserted = 0 if dry_run else len(rows)
             if not dry_run:
                 repository.insert_items(
                     session,
+                    workspace_id,
                     [
                         {
                             "dataset_version_id": version_id,
@@ -260,9 +273,9 @@ def import_version(
             )
     except IntegrityError as error:
         # An out-of-band writer can still violate a database constraint.
-        if _constraint_name(error) == "uq_dataset_items_dataset_version_id_case_key":
+        if _constraint_name(error) == "uq_dataset_items_workspace_version_case_key":
             with session.begin():
-                _check_existing_keys(session, version_id, rows)
+                _check_existing_keys(session, workspace_id, version_id, rows)
         raise DatasetError("DATASET_IMPORT_INVALID") from None
 
 
@@ -271,18 +284,21 @@ def publish_version(
     dataset_id: UUID,
     version_id: UUID,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     request_id: str,
 ) -> VersionSummary:
     with session.begin():
-        dataset, version = _dataset_version(session, dataset_id, version_id, lock=True)
+        dataset, version = _dataset_version(
+            session, workspace_id, dataset_id, version_id, lock=True
+        )
         if version.status == "published":
             return VersionSummary.model_validate(version)
         _check_active(dataset)
 
         digest = hashlib.sha256(b"[")
         count = 0
-        for item in repository.ordered_items(session, version_id):
+        for item in repository.ordered_items(session, workspace_id, version_id):
             if count:
                 digest.update(b",")
             digest.update(
@@ -310,6 +326,7 @@ def publish_version(
         version.published_at = datetime.now(UTC)
         append_audit_event(
             session,
+            workspace_id=workspace_id,
             actor_id=actor_id,
             action="dataset_version.published",
             resource_type="dataset_version",
@@ -320,9 +337,9 @@ def publish_version(
         return VersionSummary.model_validate(version)
 
 
-def archive_dataset(session: Session, dataset_id: UUID) -> DatasetSummary:
+def archive_dataset(session: Session, dataset_id: UUID, *, workspace_id: UUID) -> DatasetSummary:
     with session.begin():
-        dataset = _dataset(session, dataset_id, lock=True)
+        dataset = _dataset(session, workspace_id, dataset_id, lock=True)
         if dataset.archived_at is None:
             dataset.archived_at = datetime.now(UTC)
         return DatasetSummary.model_validate(dataset)
@@ -366,6 +383,7 @@ def _decode_cursor(key: str, binding: Sequence[Any], cursor: str) -> list[Any]:
 def list_datasets(
     session: Session,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     signing_key: str,
     kind: DatasetKind | None,
@@ -373,7 +391,7 @@ def list_datasets(
     limit: int,
     cursor: str | None,
 ) -> Page[DatasetSummary]:
-    binding = ("datasets", str(actor_id), kind, archived)
+    binding = ("datasets", str(actor_id), str(workspace_id), kind, archived, "created_at:id:desc")
     before = None
     if cursor is not None:
         try:
@@ -387,6 +405,7 @@ def list_datasets(
     with session.begin():
         rows = repository.list_datasets(
             session,
+            workspace_id=workspace_id,
             kind=kind,
             archived=archived,
             before=before,
@@ -412,21 +431,30 @@ def list_versions(
     session: Session,
     dataset_id: UUID,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     signing_key: str,
     limit: int,
     cursor: str | None,
 ) -> Page[VersionSummary]:
-    binding = ("dataset_versions", str(dataset_id), str(actor_id))
-    before = None
-    if cursor is not None:
-        position = _decode_cursor(signing_key, binding, cursor)
-        if len(position) != 1 or type(position[0]) is not int or position[0] < 1:
-            raise DatasetError("INVALID_CURSOR")
-        before = position[0]
+    binding = (
+        "dataset_versions",
+        str(actor_id),
+        str(workspace_id),
+        str(dataset_id),
+        "version_no:desc",
+    )
     with session.begin():
-        _dataset(session, dataset_id)
-        rows = repository.list_versions(session, dataset_id, before=before, limit=limit + 1)
+        _dataset(session, workspace_id, dataset_id)
+        before = None
+        if cursor is not None:
+            position = _decode_cursor(signing_key, binding, cursor)
+            if len(position) != 1 or type(position[0]) is not int or position[0] < 1:
+                raise DatasetError("INVALID_CURSOR")
+            before = position[0]
+        rows = repository.list_versions(
+            session, workspace_id, dataset_id, before=before, limit=limit + 1
+        )
         next_cursor = (
             _encode_cursor(
                 signing_key,

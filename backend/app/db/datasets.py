@@ -11,18 +11,22 @@ from sqlalchemy.orm import Session
 from backend.app.db.models import Dataset, DatasetItem, DatasetVersion
 
 
-def get_dataset(session: Session, dataset_id: UUID, *, lock: bool = False) -> Dataset | None:
-    query = select(Dataset).where(Dataset.id == dataset_id)
+def get_dataset(
+    session: Session, workspace_id: UUID, dataset_id: UUID, *, lock: bool = False
+) -> Dataset | None:
+    query = select(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.id == dataset_id)
     return session.scalar(
         query.with_for_update().execution_options(populate_existing=True) if lock else query
     )
 
 
 def get_version(
-    session: Session, dataset_id: UUID, version_id: UUID, *, lock: bool = False
+    session: Session, workspace_id: UUID, dataset_id: UUID, version_id: UUID, *, lock: bool = False
 ) -> DatasetVersion | None:
     query = select(DatasetVersion).where(
-        DatasetVersion.dataset_id == dataset_id, DatasetVersion.id == version_id
+        DatasetVersion.workspace_id == workspace_id,
+        DatasetVersion.dataset_id == dataset_id,
+        DatasetVersion.id == version_id,
     )
     return session.scalar(
         query.with_for_update().execution_options(populate_existing=True) if lock else query
@@ -32,12 +36,13 @@ def get_version(
 def list_datasets(
     session: Session,
     *,
+    workspace_id: UUID,
     kind: str | None,
     archived: bool | None,
     before: tuple[datetime, UUID] | None,
     limit: int,
 ) -> Sequence[Dataset]:
-    query = select(Dataset)
+    query = select(Dataset).where(Dataset.workspace_id == workspace_id)
     if kind is not None:
         query = query.where(Dataset.kind == kind)
     if archived is not None:
@@ -52,60 +57,78 @@ def list_datasets(
 
 
 def list_versions(
-    session: Session, dataset_id: UUID, *, before: int | None, limit: int
+    session: Session, workspace_id: UUID, dataset_id: UUID, *, before: int | None, limit: int
 ) -> Sequence[DatasetVersion]:
-    query = select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id)
+    query = select(DatasetVersion).where(
+        DatasetVersion.workspace_id == workspace_id, DatasetVersion.dataset_id == dataset_id
+    )
     if before is not None:
         query = query.where(DatasetVersion.version_no < before)
     return session.scalars(query.order_by(DatasetVersion.version_no.desc()).limit(limit)).all()
 
 
 def add_dataset(
-    session: Session, *, name: str, kind: str, description: str, actor_id: UUID
+    session: Session, *, workspace_id: UUID, name: str, kind: str, description: str, actor_id: UUID
 ) -> Dataset:
-    dataset = Dataset(name=name, kind=kind, description=description, created_by=actor_id)
+    dataset = Dataset(
+        workspace_id=workspace_id,
+        name=name,
+        kind=kind,
+        description=description,
+        created_by=actor_id,
+    )
     session.add(dataset)
     session.flush()
     return dataset
 
 
-def add_version(session: Session, dataset_id: UUID) -> DatasetVersion:
+def add_version(session: Session, workspace_id: UUID, dataset_id: UUID) -> DatasetVersion:
     last = session.scalar(
-        select(func.max(DatasetVersion.version_no)).where(DatasetVersion.dataset_id == dataset_id)
+        select(func.max(DatasetVersion.version_no)).where(
+            DatasetVersion.workspace_id == workspace_id, DatasetVersion.dataset_id == dataset_id
+        )
     )
-    version = DatasetVersion(dataset_id=dataset_id, version_no=(last or 0) + 1)
+    version = DatasetVersion(
+        workspace_id=workspace_id, dataset_id=dataset_id, version_no=(last or 0) + 1
+    )
     session.add(version)
     session.flush()
     return version
 
 
-def existing_keys(session: Session, version_id: UUID, keys: Sequence[str]) -> set[str]:
+def existing_keys(
+    session: Session, workspace_id: UUID, version_id: UUID, keys: Sequence[str]
+) -> set[str]:
     return set(
         session.scalars(
             select(DatasetItem.case_key).where(
-                DatasetItem.dataset_version_id == version_id, DatasetItem.case_key.in_(keys)
+                DatasetItem.workspace_id == workspace_id,
+                DatasetItem.dataset_version_id == version_id,
+                DatasetItem.case_key.in_(keys),
             )
         )
     )
 
 
-def item_inventory(session: Session, version_id: UUID) -> tuple[int, int]:
+def item_inventory(session: Session, workspace_id: UUID, version_id: UUID) -> tuple[int, int]:
     count, last = session.execute(
         select(func.count(), func.max(DatasetItem.ordinal)).where(
-            DatasetItem.dataset_version_id == version_id
+            DatasetItem.workspace_id == workspace_id, DatasetItem.dataset_version_id == version_id
         )
     ).one()
     return count, 0 if last is None else last + 1
 
 
-def insert_items(session: Session, rows: list[dict[str, Any]]) -> None:
-    session.execute(insert(DatasetItem), rows)
+def insert_items(session: Session, workspace_id: UUID, rows: list[dict[str, Any]]) -> None:
+    session.execute(insert(DatasetItem), [row | {"workspace_id": workspace_id} for row in rows])
 
 
-def ordered_items(session: Session, version_id: UUID) -> Iterator[DatasetItem]:
+def ordered_items(session: Session, workspace_id: UUID, version_id: UUID) -> Iterator[DatasetItem]:
     query = (
         select(DatasetItem)
-        .where(DatasetItem.dataset_version_id == version_id)
+        .where(
+            DatasetItem.workspace_id == workspace_id, DatasetItem.dataset_version_id == version_id
+        )
         .order_by(DatasetItem.ordinal)
         .execution_options(yield_per=100)
     )

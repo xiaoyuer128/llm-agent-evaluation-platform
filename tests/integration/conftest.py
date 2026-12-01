@@ -1,7 +1,8 @@
 """Guarded PostgreSQL fixtures for migration and recovery tests."""
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
+from typing import Protocol
 from uuid import uuid4
 
 import pytest
@@ -13,6 +14,10 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from alembic import command
 from backend.app.core.settings import Settings
 from backend.app.db.session import create_database_engine
+
+
+class MigrationRunner(Protocol):
+    def __call__(self, revision: str, *, downgrade: bool = False) -> None: ...
 
 
 def _test_url() -> URL:
@@ -106,7 +111,7 @@ def isolated_database(test_database: tuple[URL, Engine]) -> Iterator[tuple[Setti
 
 
 @pytest.fixture
-def migrate(isolated_database: tuple[Settings, Engine]) -> Callable[[str], None]:
+def migrate(isolated_database: tuple[Settings, Engine]) -> MigrationRunner:
     _, engine = isolated_database
     with engine.connect() as connection:
         expected_schema = connection.scalar(text("SELECT current_schema()"))
@@ -114,13 +119,13 @@ def migrate(isolated_database: tuple[Settings, Engine]) -> Callable[[str], None]
     assert engine.url.database is not None
     expected_database = engine.url.database
 
-    def migrate_to(revision: str) -> None:
+    def migrate_to(revision: str, *, downgrade: bool = False) -> None:
         with engine.begin() as connection:
             _assert_destination(connection, expected_database)
             assert connection.scalar(text("SELECT current_schema()")) == expected_schema
             config = Config("alembic.ini")
             config.attributes["connection"] = connection
-            if revision == "base":
+            if downgrade or revision == "base":
                 command.downgrade(config, revision)
             else:
                 command.upgrade(config, revision)

@@ -15,12 +15,17 @@ from backend.app.api.security import Role, get_app_settings
 from backend.app.core.settings import Settings
 from backend.app.db.models import Dataset, DatasetItem, DatasetVersion
 from backend.app.db.session import get_db_session
+from backend.app.db.workspaces import LEGACY_WORKSPACE_ID
 from backend.app.domain import datasets as service
 from backend.app.main import create_app
 
 _ROOT = "/api/v1/datasets"
 _TOKEN = "test-only-dataset-credential"
-_HEADERS = {"Authorization": f"Bearer {_TOKEN}", "X-Request-ID": "dataset-api-test"}
+_HEADERS = {
+    "Authorization": f"Bearer {_TOKEN}",
+    "X-Request-ID": "dataset-api-test",
+    "X-Workspace-ID": str(LEGACY_WORKSPACE_ID),
+}
 _NDJSON = _HEADERS | {"Content-Type": "application/x-ndjson"}
 _SUBJECT = UUID(int=1)
 
@@ -33,6 +38,7 @@ def settings(role: Role = "operator", subject: UUID = _SUBJECT) -> Settings:
         dev_auth_token=_TOKEN,
         dev_auth_role=role,
         dev_auth_subject_id=subject,
+        dev_auth_workspace_id=LEGACY_WORKSPACE_ID,
     )
 
 
@@ -61,69 +67,93 @@ class MemoryRepository:
         self.audit: list[dict] = []
 
     def add_dataset(self, session, **values):
-        if any(row.name == values["name"] for row in self.datasets.values()):
+        if any(
+            row.workspace_id == values["workspace_id"] and row.name == values["name"]
+            for row in self.datasets.values()
+        ):
             error = RuntimeError()
-            error.diag = SimpleNamespace(constraint_name="uq_datasets_name")
+            error.diag = SimpleNamespace(constraint_name="uq_datasets_workspace_id_name")
             raise IntegrityError(None, None, error)
         values["created_by"] = values.pop("actor_id")
         row = Dataset(id=uuid4(), created_at=datetime.now(UTC), **values)
         self.datasets[row.id] = row
         return row
 
-    def get_dataset(self, session, dataset_id, *, lock=False):
-        return self.datasets.get(dataset_id)
+    def get_dataset(self, session, workspace_id, dataset_id, *, lock=False):
+        row = self.datasets.get(dataset_id)
+        return row if row is not None and row.workspace_id == workspace_id else None
 
-    def get_version(self, session, dataset_id, version_id, *, lock=False):
+    def get_version(self, session, workspace_id, dataset_id, version_id, *, lock=False):
         row = self.versions.get(version_id)
-        return row if row is not None and row.dataset_id == dataset_id else None
+        if row is not None and row.dataset_id == dataset_id and row.workspace_id == workspace_id:
+            return row
+        return None
 
-    def add_version(self, session, dataset_id):
+    def add_version(self, session, workspace_id, dataset_id):
         number = max(
-            (row.version_no for row in self.versions.values() if row.dataset_id == dataset_id),
+            (
+                row.version_no
+                for row in self.versions.values()
+                if row.workspace_id == workspace_id and row.dataset_id == dataset_id
+            ),
             default=0,
         )
         row = DatasetVersion(
-            id=uuid4(), dataset_id=dataset_id, version_no=number + 1, status="draft", item_count=0
+            id=uuid4(),
+            workspace_id=workspace_id,
+            dataset_id=dataset_id,
+            version_no=number + 1,
+            status="draft",
+            item_count=0,
         )
         self.versions[row.id] = row
         return row
 
-    def list_datasets(self, session, *, kind, archived, before, limit):
+    def list_datasets(self, session, *, workspace_id, kind, archived, before, limit):
         matching = [
             row
             for row in self.datasets.values()
-            if (kind is None or row.kind == kind)
+            if row.workspace_id == workspace_id
+            and (kind is None or row.kind == kind)
             and (archived is None or (row.archived_at is not None) == archived)
             and (before is None or (row.created_at, row.id) < before)
         ]
         return sorted(matching, key=lambda row: (row.created_at, row.id), reverse=True)[:limit]
 
-    def list_versions(self, session, dataset_id, *, before, limit):
+    def list_versions(self, session, workspace_id, dataset_id, *, before, limit):
         matching = [
             row
             for row in self.versions.values()
-            if row.dataset_id == dataset_id and (before is None or row.version_no < before)
+            if row.workspace_id == workspace_id
+            and row.dataset_id == dataset_id
+            and (before is None or row.version_no < before)
         ]
         return sorted(matching, key=lambda row: row.version_no, reverse=True)[:limit]
 
-    def existing_keys(self, session, version_id, keys):
+    def existing_keys(self, session, workspace_id, version_id, keys):
         return {
             row.case_key
             for row in self.items
-            if row.dataset_version_id == version_id and row.case_key in keys
+            if row.workspace_id == workspace_id
+            and row.dataset_version_id == version_id
+            and row.case_key in keys
         }
 
-    def item_inventory(self, session, version_id):
-        ordinals = [row.ordinal for row in self.items if row.dataset_version_id == version_id]
+    def item_inventory(self, session, workspace_id, version_id):
+        ordinals = [row.ordinal for row in self.ordered_items(session, workspace_id, version_id)]
         return len(ordinals), max(ordinals, default=-1) + 1
 
-    def insert_items(self, session, rows):
-        self.items.extend(DatasetItem(**row) for row in rows)
+    def insert_items(self, session, workspace_id, rows):
+        self.items.extend(DatasetItem(workspace_id=workspace_id, **row) for row in rows)
 
-    def ordered_items(self, session, version_id):
+    def ordered_items(self, session, workspace_id, version_id):
         return iter(
             sorted(
-                (row for row in self.items if row.dataset_version_id == version_id),
+                (
+                    row
+                    for row in self.items
+                    if row.workspace_id == workspace_id and row.dataset_version_id == version_id
+                ),
                 key=lambda row: row.ordinal,
             )
         )
@@ -133,6 +163,10 @@ class MemoryRepository:
 def client_db(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, MemoryRepository]]:
     repository = MemoryRepository()
     monkeypatch.setattr(service, "repository", repository)
+    monkeypatch.setattr(
+        "backend.app.api.workspace.workspace_exists",
+        lambda session, workspace_id: workspace_id == LEGACY_WORKSPACE_ID,
+    )
     monkeypatch.setattr(
         service, "append_audit_event", lambda session, **values: repository.audit.append(values)
     )

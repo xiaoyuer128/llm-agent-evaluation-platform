@@ -11,6 +11,7 @@ from backend.app.db.models import AuditEvent
 def append_audit_event(
     session: Session,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     action: str,
     resource_type: str,
@@ -20,6 +21,7 @@ def append_audit_event(
 ) -> None:
     session.add(
         AuditEvent(
+            workspace_id=workspace_id,
             actor_id=actor_id,
             action=action,
             resource_type=resource_type,

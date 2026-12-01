@@ -3,10 +3,11 @@
 import os
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from threading import Barrier, Event
 from time import monotonic
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.security import Role
 from backend.app.core.settings import Settings
 from backend.app.db.models import AuditEvent, ModelConfig
+from backend.app.db.workspaces import LEGACY_WORKSPACE_ID
 from backend.app.domain import model_configs as service
 from backend.app.main import create_app
 from tests.integration.conftest import isolated_database as isolated_database
@@ -27,7 +29,11 @@ _ROOT = "/api/v1/model-configs"
 _TOKEN = "fake-token-for-model-config-tests"
 _REQUEST_ID = "model-config-api-test"
 _SUBJECT = UUID(int=5)
-_HEADERS = {"Authorization": f"Bearer {_TOKEN}", "X-Request-ID": _REQUEST_ID}
+_HEADERS = {
+    "Authorization": f"Bearer {_TOKEN}",
+    "X-Request-ID": _REQUEST_ID,
+    "X-Workspace-ID": str(LEGACY_WORKSPACE_ID),
+}
 _BODY = {
     "config_key": "demo-model",
     "kind": "llm",
@@ -63,11 +69,21 @@ def _client(
         dev_auth_token=_TOKEN,
         dev_auth_role=role,
         dev_auth_subject_id=subject,
+        dev_auth_workspace_id=LEGACY_WORKSPACE_ID,
     )
-    with TestClient(
-        create_app(settings=settings, enable_database_readiness=True),
-        raise_server_exceptions=False,
-    ) as client:
+    # The existing HTTP-only contract tests use an unreachable DSN on purpose.
+    lookup = (
+        patch("backend.app.api.workspace.workspace_exists", return_value=True)
+        if postgres is None
+        else nullcontext()
+    )
+    with (
+        lookup,
+        TestClient(
+            create_app(settings=settings, enable_database_readiness=True),
+            raise_server_exceptions=False,
+        ) as client,
+    ):
         yield client
 
 
@@ -221,9 +237,9 @@ def test_create_revisions_keep_history_and_support_fake_invocation(postgres: Eng
             and set(event.event_metadata) == {"revision"}
             for event in audit
         )
-    assert service.invoke_model(config, {"question": "hello"}, request_id=_REQUEST_ID).output == {
-        "question": "hello"
-    }
+    assert service.invoke_model(
+        config, {"question": "hello"}, workspace_id=LEGACY_WORKSPACE_ID, request_id=_REQUEST_ID
+    ).output == {"question": "hello"}
 
 
 def test_viewer_filters_and_pages_by_stable_sort_order(postgres: Engine) -> None:
@@ -235,6 +251,7 @@ def test_viewer_filters_and_pages_by_stable_sort_order(postgres: Engine) -> None
     with Session(postgres) as session, session.begin():
         # The schema supports Agent rows even though M1 public creation only accepts LLM.
         agent = ModelConfig(
+            workspace_id=LEGACY_WORKSPACE_ID,
             config_key="stored_agent",
             revision=1,
             kind="agent",
