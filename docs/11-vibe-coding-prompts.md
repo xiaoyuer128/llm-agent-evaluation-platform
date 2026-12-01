@@ -1,507 +1,303 @@
-# 11 Vibe Coding Prompts
+# 11 v1.0 Vibe Coding Prompts
 
-状态 **设计基线 v0.2**。共有 9 份 Prompt，每次复制一个代码块到独立会话。依赖未完成时先记录阻塞，前一任务实际通过验收后再启动其下游任务。可并行关系及合入顺序见 [M1 实施任务](10-implementation-tasks.md#执行顺序)。
+**P0 等待人工审查。** 共有 20 份，收到任务授权后，每次复制一份到独立会话。下列路径是实施建议范围，实际授权以当次工单为准。未获得批准时只讨论方案，不自动从 P0 进入 P1。任务依赖及退出条件见 [实施任务](10-implementation-tasks.md)。
 
-## M1-01 工程初始化
+## P1-01 工作空间迁移和资源隔离
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-01「工程初始化」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。形成可锁定、可执行的 Python 3.12 项目骨架。
-前置依赖：无。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-01
-- docs/02-tech-stack.md
-- docs/08-deployment.md
-
-允许修改
-- .python-version
-- pyproject.toml
-- uv.lock
-- backend/__init__.py
-- backend/app/__init__.py
-- tests/unit/test_environment.py
-- .gitignore
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 固定 Python 3.12 项目范围，配置 uv、Ruff、pytest 路径与 integration/live 标记。
-2. 锁定本阶段需要的 FastAPI、Pydantic 2、Pydantic Settings、Uvicorn、SQLAlchemy、psycopg、Alembic、pytest 和 HTTPX 测试依赖。
-3. 只创建实际承担导入或测试职责的骨架，写可检查 Python 版本和包导入的测试。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-环境版本为 3.12；应用包可导入；pytest 标记已注册。
-
-执行命令
-uv sync --locked
-uv run --locked python --version
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_environment.py
-
-验收与完成标准
-在 Python 3.12 上依赖可从锁文件安装，Ruff 可执行，pytest 能收集且通过环境测试。
-提交 pyproject.toml 和 uv.lock，记录版本、命令和实际输出。
-重点关注：使用全局 Python 或手写锁文件会造成机器差异；预先创建空业务模块会模糊范围。
-
-禁止事项
-本任务不写 Router、数据库、业务服务或 CI。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-01 工作空间迁移和资源隔离。
+前置 P0 人工批准。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P1-01、docs/06-test-plan.md V1-12 及 docs 中编号 03、04、05、08、12 的相关章节。
+目标与步骤 为既有五表迁移工作空间并新增身份表；对齐已有数据集和模型路由、事务及 cursor。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 alembic/versions/、backend/app/db/、backend/app/domain/、backend/app/api/、backend/app/schemas/、tests/integration/、tests/api/。扩大范围前说明原因并等待同意。
+技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
+验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
+完成条件 从空库及 M1-07 快照升级，checksum、审计、引用一致；组合 FK 与跨空间路径测试通过。关联用例 V1-12。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-02 配置与日志
+## P1-02 本地账号、会话和成员授权
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-02「配置与日志」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。建立环境配置、结构化日志、Request ID 和脱敏边界。
-前置依赖：M1-01。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-02
-- docs/03-architecture.md
-- docs/05-api-design.md
-- docs/08-deployment.md
-
-允许修改
-- .env.example
-- backend/app/core/settings.py
-- backend/app/core/logging.py
-- backend/app/core/request_context.py
-- tests/unit/test_settings.py
-- tests/unit/test_logging.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 以 Pydantic Settings 解析环境、DB DSN、日志级别、游标签名密钥和本地开发身份配置。
-2. 采用白名单日志字段、JSON 输出与 ContextVar 传播 Request ID，校验外部 ID 格式和长度，非法时生成新 ID。
-3. 使用 SecretStr 或等效保护，并用测试验证设置和异常日志无秘密，不写原始 body。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-环境优先级、无效值、本地身份隔离、日志脱敏和上下文隔离；为 T19/T28 提供底层覆盖。
-
-执行命令
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_settings.py tests/unit/test_logging.py
-
-验收与完成标准
-缺关键配置时错误可定位且不泄密；Request ID 同上下文一致并在请求结束后清除；生产环境拒绝开发身份。
-配置模板仅含占位，测试使用临时配置，不依赖开发者机器。
-重点关注：ContextVar 未 reset 会串请求；repr 与异常文本可能间接泄露 DSN 或凭据。
-
-禁止事项
-不引入远程日志 SDK，不将真实凭据写入样例。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-02 本地账号、会话和成员授权。
+前置 P1-01。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P1-02、docs/06-test-plan.md V1-11 及 docs 中编号 03、04、05、08、12 的相关章节。
+目标与步骤 实现 CLI 账号初始化、Argon2id、会话、Origin/CSRF、工作空间成员、限流及撤销；生产 fail closed。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/core/、backend/app/api/、backend/app/domain/、backend/app/db/、backend/app/schemas/、scripts/、tests/、pyproject.toml、uv.lock。扩大范围前说明原因并等待同意。
+技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
+验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
+完成条件 两个账号分别验证登录、角色、会话撤销、跨空间、最后管理员与审计。关联用例 V1-11。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-03 FastAPI 基础工程
+## P1-03 Vue 壳和数据集工作台
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-03「FastAPI 基础工程」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。提供可测试的应用工厂、路由、认证边界、健康探针和稳定错误结构。
-前置依赖：M1-02。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-03
-- docs/03-architecture.md
-- docs/05-api-design.md
-- docs/08-deployment.md
-
-允许修改
-- backend/app/main.py
-- backend/app/api/router.py
-- backend/app/api/health.py
-- backend/app/api/errors.py
-- backend/app/api/security.py
-- backend/app/api/middleware.py
-- tests/api/test_health.py
-- tests/api/test_error_contract.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 建立 app 工厂和 /api/v1 路由入口，启用 Swagger，注册结构化错误映射和 Request ID 中间件。
-2. 按 viewer/operator/admin 定义依赖接口，本地仅接受受控开发身份，测试使用依赖注入。
-3. 实现 live 和可注入的 ready 检查，真实 DB 检查在 M1-04 接线，未接线或检查失败返回 503。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T28 的 live、ready 成功/失败依赖、Request ID、错误结构和 OpenAPI。
-
-执行命令
-uv run --locked ruff check .
-uv run --locked pytest tests/api/test_health.py tests/api/test_error_contract.py
-
-验收与完成标准
-探针、Swagger、角色依赖与错误结构符合 API 规范，校验错误响应不回显非法原值。
-接口契约测试通过，已标明 readiness 真实数据库接线依赖 M1-04。
-重点关注：处理器吞异常导致返回 200；把开发 bearer 误开到生产。
-
-禁止事项
-不注册 /api/v1/runs，不做模型请求，不使用 BackgroundTasks 执行评测。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-03 Vue 壳和数据集工作台。
+前置 P1-01、P1-02 的 OpenAPI 和样例先冻结；最终联调依赖 P1-02。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P1-03、docs/06-test-plan.md V1-13 及 docs 中编号 03、04、05、08、12 的相关章节。
+目标与步骤 创建 Vue 工作区、登录和导航；数据集列表／版本、dry run、导入、发布、归档，Settings 提供 Fake 配置及成员入口。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 frontend/、tests/e2e/。扩大范围前说明原因并等待同意。
+技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
+验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
+完成条件 浏览器完成登录、角色切换、导入发布与错误恢复；键盘和空态可继续。关联用例 V1-13。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-04 PostgreSQL 与迁移
+## P1-04 Compose 交付和 CI
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-04「PostgreSQL 与迁移」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。交付真实 PostgreSQL 17、每工作单元独立 Session 及首批可回放迁移。
-前置依赖：M1-02。若 M1-03 未合入，先完成数据库部分，接 readiness 后再验收。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-04
-- docs/03-architecture.md
-- docs/04-database-design.md
-- docs/08-deployment.md
-
-允许修改
-- docker-compose.yml
-- alembic.ini
-- alembic/env.py
-- alembic/script.py.mako
-- alembic/versions/0001_m1_core.py
-- backend/app/db/base.py
-- backend/app/db/session.py
-- backend/app/db/models.py
-- backend/app/main.py（仅 readiness 接线）
-- tests/integration/conftest.py
-- tests/integration/test_migrations.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. Compose 启动 PostgreSQL 17，开发仅绑定 loopback，检查数据库就绪。
-2. 定义 Engine、Session 工厂及 Base，迁移创建 M1 五张表并检查唯一键、外键和索引。
-3. 以 PostgreSQL 查询和当前 Alembic 版本验证 readiness，在临时数据库演练 upgrade/downgrade/upgrade。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T24；源及目标 schema、重复升级、已知约束违例和 readiness。
-
-执行命令
-docker compose up -d --wait postgres
-uv run --locked alembic upgrade head
-uv run --locked pytest -m integration tests/integration/test_migrations.py
-
-验收与完成标准
-空库迁移可重复验证，期望约束生效，探针能识别 DB 断连和版本落后。
-保存真实 PostgreSQL 迁移和测试证据；降级仅在隔离测试库运行。
-重点关注：SQLite 掩盖 PostgreSQL 锁和 JSONB 行为；导入模型时偷偷 create_all 会绕开迁移。
-
-禁止事项
-不添加 Redis、运行表或队列，不共享全局 SQLAlchemy Session。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-04 Compose 交付和 CI。
+前置 P1-02、P1-03；构建可与 UI 联调并行。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P1-04、docs/06-test-plan.md V1-12、V1-14 及 docs 中编号 03、04、05、08、12 的相关章节。
+目标与步骤 构建前后端镜像，Caddy 同源，迁移 one-shot，增加真实 PostgreSQL 契约及浏览器流水线。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 Dockerfile、docker-compose.yml、.env.example、Caddyfile、frontend/ 构建入口、.github/workflows/、scripts/、tests/。扩大范围前说明原因并等待同意。
+技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
+验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
+完成条件 空环境一键启动，数据库重启确认命名卷、快照升级，CI 给出真实记录。关联用例 V1-12、V1-14。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-05 数据集和 JSONL
+## P2-01 模型、凭据、Prompt 与评分 Profile
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-05「数据集和 JSONL」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。交付数据集、版本、JSONL 预览/导入、发布和归档。
-前置依赖：M1-03、M1-04。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-05
-- docs/01-requirements.md
-- docs/04-database-design.md
-- docs/05-api-design.md
-- docs/06-test-plan.md
-
-允许修改
-- backend/app/api/router.py
-- backend/app/api/datasets.py
-- backend/app/schemas/datasets.py
-- backend/app/domain/datasets.py
-- backend/app/db/datasets.py
-- backend/app/db/audit.py
-- tests/api/test_datasets.py
-- tests/integration/test_dataset_versions.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 实现数据集和版本请求响应、排序及角色验证。
-2. 流式读取大小受限的 JSONL 并用 Pydantic 严格验证；追加前再次在锁内校验草稿状态及 case_key，事务整体失败时回滚。
-3. 发布按样本序列生成 checksum，原子冻结版本及写审计；重复发布返回原资源。归档停止后续写入与新运行。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T02/T03，含 query/body 混淆、大小、并发、子资源归属、重复发布和不可变性。
-
-执行命令
-uv run --locked ruff check .
-uv run --locked pytest tests/api/test_datasets.py
-uv run --locked pytest -m integration tests/integration/test_dataset_versions.py
-
-验收与完成标准
-合法预览零写入，错误行返回 422，失败批次零残留，发布与并发导入一致，归档历史可查询。
-核对 OpenAPI 与 JSONL 示例，保存 PostgreSQL 并发测试结果。
-重点关注：仅靠应用初次读校验会出现发布竞态；逐行提交会留下半批数据。
-
-禁止事项
-不使用临时接口，不创建可编辑已发布样本的路径。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-01 模型、凭据、Prompt 与评分 Profile。
+前置 P1-04。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-01、docs/06-test-plan.md V1-22 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 实现受控 Endpoint、离线加密管理、价格版本、Prompt/规则 Profile、内置 Quick 模板，服务端校验和审计。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/core/、backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、scripts/、tests/、锁文件及部署密钥声明。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 管理员能创建真实模型配置引用，凭据无明文泄露；模板不可变，跨空间引用被拒。关联用例 V1-22。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-06 模型配置与 Fake Provider
+## P2-02 运行 API、Manifest 与可靠调度
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-06「模型配置与 Fake Provider」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。提供管理配置、模型适配器协议与可复现的 Fake 提供方。
-前置依赖：M1-05，复用路由注册与审计写入。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-06
-- docs/02-tech-stack.md
-- docs/03-architecture.md
-- docs/04-database-design.md
-- docs/05-api-design.md
-- docs/06-test-plan.md
-
-允许修改
-- backend/app/api/router.py
-- backend/app/api/model_configs.py
-- backend/app/schemas/model_configs.py
-- backend/app/domain/model_configs.py
-- backend/app/db/model_configs.py
-- backend/app/adapters/base.py
-- backend/app/adapters/fake.py
-- tests/unit/test_fake_provider.py
-- tests/api/test_model_configs.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 实现本地仅允许 kind=llm、注册的 fake 配置，按 config_key 创建 revision，首次禁用和生效审计同事务。
-2. 定义 ModelRequest/ModelResponse 与适配器错误类型，响应含 output、latency_ms、usage 或 null、结束原因。
-3. 根据夹具键和输入输出确定性结果，可注入超时和错误，避免外部请求和不稳定 sleep 测试。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T01/T19，覆盖危险参数、无权限、审计、明确超时与缺使用量。
-
-执行命令
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_fake_provider.py tests/api/test_model_configs.py
-
-验收与完成标准
-配置被正确授权，秘密字段拒绝且不回显，禁用保留旧 revision，Fake 对相同输入稳定。
-适配器契约和日志输出检查通过，记录执行命令与结果。
-重点关注：测试把缺失 Token 当零；把 API 请求中的 URL 或秘密透传给适配器。
-
-禁止事项
-不接真实模型，不允许前端传秘密或任意 URL。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-02 运行 API、Manifest 与可靠调度。
+前置 P2-01 的模型和 Profile 契约；集成依赖 P2-01。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-02、docs/06-test-plan.md V1-21、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 提交/列表/取消、Manifest 和批量持久化；用 Fake 验证 Outbox、lease、限次派发、Attempt、恢复与最终计数。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、docker-compose.yml、tests/。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 同键并发仅一 Run，Manifest 可重算，断连、重投、SIGKILL、过期及取消保持结果唯一。关联用例 V1-21、V1-24。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-07 确定性评分器
+## P2-03 真实模型执行和成本台账
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-07「确定性评分器」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。实现可独立调用的 Exact Match、Numeric Comparison、JSON Comparison 和 ScoreResult。
-前置依赖：M1-01。可与 M1-02–M1-06 并行实施。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-07
-- docs/05-api-design.md
-- docs/07-evaluation-design.md
-- docs/06-test-plan.md
-
-允许修改
-- backend/app/evaluation/rules.py
-- backend/app/evaluation/types.py
-- tests/unit/test_scoring.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 按配置执行 NFKC、strip/casefold、Decimal 容差和严格 JSON 类型比较。
-2. 实现权重与硬门禁和证据，明确候选错误格式的有效零分与坏期望导致的技术失败。
-3. 使用独立期望值测边界并验证 4 位小数舍入。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T09，覆盖 Unicode、单位、边界、NaN/Infinity、bool 与数字、列表顺序和额外字段。
-
-执行命令
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_scoring.py
-
-验收与完成标准
-三类评分与规则权重可预测，异常、零分及 null 可区分，无外部 I/O。
-纯 Python 测试通过，资料中的规则示例可复算。
-重点关注：Python 将 bool 视为 int，浮点计算造成边界误判；误将坏期望计入低分。
-
-禁止事项
-不依赖 Router、数据库、Judge 或 LangGraph。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-03 真实模型执行和成本台账。
+前置 P2-01、P2-02。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-03、docs/06-test-plan.md V1-22 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 实现 OpenAI 兼容 HTTPX 适配器、严格出站许可、Provider 按 endpoint 限制、持久化预留与结算；Fake 保持可重复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/adapters/、backend/app/core/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、tests/。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 用 stub 演练可重试和不可重试错误、费用竞态、超时未知；获批小样本完成真实调用。关联用例 V1-22。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-08 基础集成验证
+## P2-04 进度、投影和读取 API
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-08「基础集成验证」。
-
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。以真实 PostgreSQL 和本地 Fake 完成数据集到评分的可复现冒烟。
-前置依赖：M1-05、M1-06、M1-07。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
-
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-08
-- docs/03-architecture.md
-- docs/05-api-design.md
-- docs/06-test-plan.md
-- docs/08-deployment.md
-
-允许修改
-- backend/app/domain/evaluate_sample.py
-- scripts/smoke_m1.py
-- Dockerfile
-- docker-compose.yml
-- tests/integration/test_m1_smoke.py
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
-
-步骤
-1. 把已发布样本读取与 Fake/规则评分通过同步领域服务组合，配置/样本可追溯，评分输出为 JSON。
-2. 补 Compose 的 migrate 与 api，用一次性迁移和非 root 应用镜像；脚本以唯一名称使用真实 PostgreSQL 夹具。
-3. 接通数据库与 API 管理流程，执行领域冒烟并处理非零退出。
-4. 审查差异，运行下列验证并记录输出。
-
-测试用例
-T29 和 T24 冒烟复核；校验固定分值及错误出口。
-
-执行命令
-docker compose config --quiet
-docker compose up -d --build
-uv run --locked pytest -m integration tests/integration/test_m1_smoke.py
-uv run --locked python -m scripts.smoke_m1
-
-验收与完成标准
-Compose 能启动，脚本能读已发布样本、返回预期评测结果；注入失败时返回非零。
-报告命令、容器状态和脚本结果，保留测试证据。
-重点关注：将 M1 冒烟变成临时运行 HTTP 接口；测试写入真实业务库。
-
-禁止事项
-不加 Celery、Vue、Judge、LangGraph、生产配置和运行 API。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
-
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-04 进度、投影和读取 API。
+前置 P2-02；用量相关集成依赖 P2-03。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-04、docs/06-test-plan.md V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 从状态和用量生成 Summary/Overview、对比页、Item/Manifest 并实现 SSE 回查、授权和缓存降级。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、Caddyfile、tests/。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 契约、零值/未知、断线重连、撤权、游标及 1000 项读取可对账。关联用例 V1-23、V1-24。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```
 
-## M1-09 CI 基础设施
+## P2-05 Quick/Advanced 和结果诊断 UI
 
 ```text
-你在 xiaoyuer128/llm-agent-evaluation-platform 仓库，只执行 M1-09「CI 基础设施」。
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-05 Quick/Advanced 和结果诊断 UI。
+前置 P2 API 契约及 fixture 冻结后可并行；集成依赖 P2-03、P2-04。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-05、docs/06-test-plan.md V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 完成 Wizard、Overview、Run Detail、并排对比及 Failure Inspector，处理幂等、SSE、遮罩和锚点恢复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 frontend/、tests/e2e/。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 浏览器启动评测自动进运行页，可用键盘完成行内→侧栏→原位置，区分低分、失败和不可用。关联用例 V1-23、V1-24。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
 
-背景与目标
-当前设计基线为 v0.2。M1 建立 FastAPI、PostgreSQL、Fake Provider 和确定性评分基础链路。让 GitHub Actions 可重复执行 M1 静态、契约、真实 DB 和构建检查。
-前置依赖：M1-08。 开始前查看 Git 状态和前置任务的验收记录。保留已有修改；前置未到位时报告阻塞。
+## P2-06 首轮正式 LLM 评测验收
 
-必读文档
-- AGENTS.md
-- docs/10-implementation-tasks.md 的 M1-09
-- docs/06-test-plan.md
-- docs/08-deployment.md
-- docs/09-development-progress.md
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-06 首轮正式 LLM 评测验收。
+前置 P2-01 至 P2-05。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P2-06、docs/06-test-plan.md V1-22、V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 用已批准的真实模型和小样本走端到端；保存 Manifest、运行与成本复算证据，记录性能基础盘。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 tests/e2e/、tests/integration/、scripts/、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
+技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
+验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
+完成条件 真实调用与 Fake 分开记录；首次用户试验结果、浏览器、对比和成本可复核；失败如实标注。关联用例 V1-22、V1-23、V1-24。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
 
-允许修改
-- .github/workflows/ci.yml
-- README.md（仅追加已验证的 CI 说明）
-需要扩大文件范围时先说明原因并确认。避免触碰其他任务文件。
+## P3-01 版本化 Rubric 与 Judge 执行
 
-步骤
-1. 配置 Linux CI 的 Python 3.12、uv 锁定安装和 PostgreSQL 17 测试实例。
-2. 执行 Ruff、pytest unit/API、PostgreSQL integration 与应用镜像构建，保留失败日志或 JUnit。
-3. 使用最小权限，不注入付费密钥；先检查工作流和本地等价命令，再报告真实 Actions 状态。
-4. 审查差异，运行下列验证并记录输出。
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-01 版本化 Rubric 与 Judge 执行。
+前置 P2-06。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P3-01、docs/06-test-plan.md V1-31 及 docs 中编号 04、05、07、12 的相关章节。
+目标与步骤 扩充 Profile、结构化 Judge 输出，阶段隔离、候选工件复用、用量、评分证据与候选注入防护。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/evaluation/、backend/app/adapters/、backend/app/domain/、backend/app/db/、backend/app/worker/、backend/app/api/、backend/app/schemas/、alembic/versions/、tests/。扩大范围前说明原因并等待同意。
+技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
+验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
+完成条件 原始规则语义保留；注入、伪引用、可选维度及修复预算可验证。关联用例 V1-31。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
 
-测试用例
-跑 M1 用例 T01/T02/T03/T09/T19/T24/T28/T29；基线构建可重复。
+## P3-02 Judge Trust Center
 
-执行命令
-uv sync --locked
-uv run --locked ruff check .
-uv run --locked pytest -m "not integration and not live"
-uv run --locked pytest -m integration
-docker compose config --quiet
-docker compose build api
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-02 Judge Trust Center。
+前置 P3-01；界面与后端在契约冻结后并行。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P3-02、docs/06-test-plan.md V1-31、V1-33 及 docs 中编号 04、05、07、12 的相关章节。
+目标与步骤 独立标注、裁决、冻结分区，将校准任务复用为 judge-only Run，产出 holdout 同意率和信任状态并展示。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
+技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
+验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
+完成条件 同一候选批次金标可独立重算，冻结标签与版本能回链，缺证据或不可信清晰可见。关联用例 V1-31、V1-33。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
 
-验收与完成标准
-CI 能区分静态、测试、迁移及构建错误，所有 M1 门禁均有可复验记录。
-记录提交 SHA、检查结果和工作流链接。CI 未运行或失败时保持该项待验收。
-重点关注：pytest 跳过 DB 集成导致假通过；CIDB 凭据被当成生产配置；用过宽权限发布构建。
+## P3-03 发布门禁、复核和 CI 读取
 
-禁止事项
-不扩大权限，不虚构远端 CI 结果，不引入发布或生产部署步骤。
-禁止提前实现后续阶段、顺手重构或引入用户未确认的依赖。禁止打印密钥、绕过 Pydantic/迁移、虚构测试或提交未经检查的改动。
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-03 发布门禁、复核和 CI 读取。
+前置 P3-02。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P3-03、docs/06-test-plan.md V1-32、V1-33 及 docs 中编号 04、05、07、12 的相关章节。
+目标与步骤 实现政策 revision、终态配对与统计、异步报告、人工复核、CI 最小令牌和报告页面。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/、scripts/。扩大范围前说明原因并等待同意。
+技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
+验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
+完成条件 三态报告和 evidence 可独立核对，CI 只放行 allowed，审批审计和令牌撤销通过。关联用例 V1-32、V1-33。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
 
-完成后按下列格式汇报
-1. 任务编号、完成状态和已满足的前置依赖
-2. 修改文件、关键实现和技术决策
-3. 实际执行的命令，分别列出通过、失败、跳过及原因
-4. 逐条对照验收条件，给出证据及仍未验证的事项
+## P3-04 失败转回归
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-04 失败转回归。
+前置 P2-06；可与 P3-02/03 并行。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P3-04、docs/06-test-plan.md V1-33 及 docs 中编号 04、05、07、12 的相关章节。
+目标与步骤 在 Failure Inspector 添加脱敏并确认后提升为草稿的流程，保存原失败来源并防重复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
+技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
+验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
+完成条件 重复无重复行，冲突有明确提示，确认后可发布新版本，历史可查。关联用例 V1-33。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P4-01 Agent Contract 与 Tool Registry
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-01 Agent Contract 与 Tool Registry。
+前置 P3 通过。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P4-01、docs/06-test-plan.md V1-41 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 实现版本化 DSL、注册 LangGraph 图和只读工具、权限和最大步数，将可重复夹具接入 Worker。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/agents/、backend/app/adapters/、backend/app/evaluation/、backend/app/domain/、backend/app/db/、backend/app/api/、backend/app/schemas/、backend/app/worker/、alembic/versions/、tests/、锁文件。扩大范围前说明原因并等待同意。
+技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
+验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
+完成条件 已知路径、错参、顺序、禁用工具和缺证据可验，评分独立于图。关联用例 V1-41。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P4-02 Agent Trace 与契约配置 UI
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-02 Agent Trace 与契约配置 UI。
+前置 P4-01 API 冻结后可并行；验收依赖 P4-01。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P4-02、docs/06-test-plan.md V1-42 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 持久化有效 Attempt 的 Tool Call，前端 Advanced 契约选择、Trace 时间线及首差证据。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
+技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
+验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
+完成条件 从 Agent Run 失败项按尝试查看脱敏轨迹，读权限、缺失和错误状态正确。关联用例 V1-42。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P4-03 Agent 指标与报告衔接
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-03 Agent 指标与报告衔接。
+前置 P4-01、P4-02。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P4-03、docs/06-test-plan.md V1-41、V1-42 及 docs 中编号 03、04、05、07、12 的相关章节。
+目标与步骤 配对口径包含契约版本，从评测独立重算任务完成率、工具准确率和召回并接报告。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 backend/app/evaluation/、backend/app/domain/、backend/app/schemas/、frontend/、tests/。扩大范围前说明原因并等待同意。
+技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
+验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
+完成条件 工具指标、旧快照、不可比和零分母在报告与页面一致。关联用例 V1-41、V1-42。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P5-01 HTTPS 部署、监控和告警
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-01 HTTPS 部署、监控和告警。
+前置 P4 完成、域名和运维审批。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P5-01、docs/06-test-plan.md V1-51 及 docs 中编号 03、06、08、09 的相关章节。
+目标与步骤 部署经审查镜像，核验 Caddy TLS、SSE、监控、日志和只读探针；隔离 DB/Redis。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 Dockerfile、docker-compose.yml、Caddyfile、.github/workflows/、scripts/、运维配置、docs/08-deployment.md、tests/。扩大范围前说明原因并等待同意。
+技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
+验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
+完成条件 预发完成完整真实流程，队列和 SLA 告警可验证，正式切换需审查。关联用例 V1-51。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P5-02 备份、恢复与安全演练
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-02 备份、恢复与安全演练。
+前置 P5-01。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P5-02、docs/06-test-plan.md V1-51 及 docs 中编号 03、06、08、09 的相关章节。
+目标与步骤 执行隔离恢复、凭据轮换和断连回滚；记录权限、RPO/RTO、对账、处理人与运行手册。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 scripts/、tests/、.github/workflows/、docs/08-deployment.md、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
+技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
+验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
+完成条件 恢复丢失 broker 的非终态工作和固定版本，产生脱敏可复查记录。关联用例 V1-51。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+```
+
+## P5-03 性能基准和正式上线验收
+
+```text
+当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-03 性能基准和正式上线验收。
+前置 P5-01 可先压测；发布依赖 P5-02。先检查当前 Git 与对应交付证据，保留用户改动。
+阅读 AGENTS.md、docs/10-implementation-tasks.md P5-03、docs/06-test-plan.md V1-52 及 docs 中编号 03、06、08、09 的相关章节。
+目标与步骤 构造约定的 100,000 项负载，复测 Web Vitals、API P95、SSE 和 Worker；留存实证与瓶颈。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
+允许范围 scripts/、tests/e2e/、tests/integration/、docs/06-test-plan.md、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
+技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
+验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
+完成条件 在 4 vCPU、8 GB 环境按所有预算测量，目标未达如实记录并阻断发布验收。关联用例 V1-52。
+禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
+汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
 ```

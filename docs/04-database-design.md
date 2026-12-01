@@ -1,69 +1,129 @@
 # 04 数据库设计
 
-状态 **设计基线 v0.2** · PostgreSQL 17
+**v1.0 目标设计 · PostgreSQL 17。** 当前迁移 `0001_m1_core` 仅有 datasets、dataset_versions、dataset_items、model_configs、audit_events。下表其余表及新字段按阶段迁移。
 
-![数据库 ER 图](diagrams/database-er.png)
+## 数据库 ER 图
 
-图保留 v0.1 的核心关系。v0.2 新增审计、用量和预算，完整约束以本页为准。
+```mermaid
+erDiagram
+    AUTH_LOGIN_BUCKETS {
+        string scope PK
+        string key_digest PK
+        timestamp window_started_at PK
+    }
+    USERS ||--o{ USER_SESSIONS : authenticates
+    USERS ||--o{ DATASETS : creates
+    USERS ||--o{ WORKSPACE_MEMBERS : joins
+    WORKSPACES ||--o{ WORKSPACE_MEMBERS : authorizes
+    WORKSPACES ||--o{ WORKSPACE_API_TOKENS : scopes
+    WORKSPACES ||--o{ AUDIT_EVENTS : records
+    WORKSPACES ||--o{ DATASETS : owns
+    DATASETS ||--o{ DATASET_VERSIONS : versions
+    DATASET_VERSIONS ||--o{ DATASET_ITEMS : contains
+    WORKSPACES ||--o{ MODEL_CREDENTIALS : owns
+    WORKSPACES ||--o{ MODEL_CONFIGS : owns
+    MODEL_CREDENTIALS o|--o{ MODEL_CONFIGS : referenced_by
+    MODEL_CONFIGS ||--o{ MODEL_PRICES : priced_by
+    WORKSPACES ||--o{ PROMPT_VERSIONS : owns
+    WORKSPACES ||--o{ EVALUATION_PROFILES : owns
+    PROMPT_VERSIONS o|--o{ EVALUATION_PROFILES : supplies_rubric_prompt
+    DATASET_VERSIONS ||--o{ RUNS : evaluates
+    EVALUATION_PROFILES ||--o{ RUNS : grades
+    RUNS ||--|{ RUN_TARGETS : compares
+    MODEL_CONFIGS ||--o{ RUN_TARGETS : configures
+    RUN_TARGETS ||--|{ RUN_ITEMS : runs
+    DATASET_ITEMS ||--o{ RUN_ITEMS : input
+    RUN_ITEMS ||--o{ EXECUTION_ATTEMPTS : tries
+    RUN_ITEMS ||--o{ OUTBOX_EVENTS : dispatches
+    RUN_ITEMS ||--o| CANDIDATE_ARTIFACTS : produces
+    EXECUTION_ATTEMPTS ||--o{ USAGE_RECORDS : meters
+    EXECUTION_ATTEMPTS ||--o{ TOOL_CALLS : traces
+    RUN_ITEMS ||--o| EVALUATION_RESULTS : scores
+    RUNS ||--|| EXPERIMENT_MANIFESTS : pins
+    RUNS ||--|| RUN_SUMMARIES : projects
+    WORKSPACES ||--o{ OVERVIEW_DAILY : aggregates
+    EVALUATION_PROFILES ||--o{ JUDGE_CALIBRATIONS : calibrates
+    JUDGE_CALIBRATIONS ||--o{ JUDGE_CALIBRATION_CASES : splits
+    JUDGE_CALIBRATION_CASES ||--o{ CALIBRATION_LABELS : reviewed_by
+    RELEASE_GATE_POLICIES ||--o{ REGRESSION_REPORTS : governs
+    RUN_TARGETS ||--o{ REGRESSION_REPORTS : compared_with
+    REGRESSION_REPORTS ||--o{ REPORT_REVIEWS : reviewed_by
+    REGRESSION_REPORTS ||--o{ REGRESSION_REPORT_PAIRS : substantiates
+    RUN_ITEMS ||--o{ REGRESSION_PROMOTIONS : promotes
+    DATASET_ITEMS ||--o| REGRESSION_PROMOTIONS : destination
+    AGENT_CONTRACT_VERSIONS o|--o{ RUNS : verifies
+```
 
-## 约定
+## 租户与迁移约定
 
-业务主键用 UUID，外部 JSON 使用 UUID 字符串。时间字段用 `timestamptz`，API 以 UTC/RFC 3339 表达。金额用 `numeric(18,8)` 并保存币种、价格版本和已知/未知状态。载荷用 JSONB，服务端用 Pydantic 校验；索引优先覆盖规范化关系字段。所有表默认非空，表中 `?` 代表允许 NULL。
+业务主键 UUID；UTC `timestamptz`；计数、延迟、Token 非负；金额 `numeric(18,8)`，评分 `numeric(5,4)`，币种 ISO 4217。默认 NOT NULL、外键 RESTRICT。JSONB 保存结构化工件，入口使用 Pydantic 校验，用户频繁过滤字段使用真实列。下文 `?` 表示可空。所有工作空间数据行共享 `workspace_id`，组合 FK `(workspace_id, parent_id)`、目标唯一键 `(workspace_id,id)` 强制隔离。平台级用户、会话无 workspace_id。查询必须按同一空间筛选，即使 UUID 全局唯一。
 
-## 迁移分批
+P1 给既有五表新增 nullable workspace_id，创建经批准的导入空间并核对所有权，使用一个专用已禁用的历史 Actor 映射原开发 UUID，同时保留审计行原 UUID 于迁移审计映射；回填计数、checkums 和引用对账后，添加 NOT NULL、工作区唯一约束与外键。无法确认归属时中止迁移。在预发验证空库和现有快照 upgrade，保持 `0001_m1_core` 原样。生产不可逆迁移的恢复走已演练备份。现有 Fake 的 `credential_ref=NULL`，P2 增加 `credential_id`，旧列保留兼容，禁止写入新引用或秘密。
 
-- M1 创建 `datasets`、`dataset_versions`、`dataset_items`、`model_configs`、`audit_events`。M1 只开放 LLM 与 fake 配置，预留类型枚举供后续阶段使用。
-- M2 增加评分配置、运行、执行项、尝试、候选工件、评分结果和发件箱。M3 添加用量记录及运行预算，M4 添加工具轨迹并写入完整 Agent 快照。M6 添加回归报告。
+## P1 身份与数据集
 
-## 表定义
+| 表 | 字段与约束 |
+| --- | --- |
+| `users` | id, login_name, password_hash, disabled_at?, created_at；login_name 去空白、小写唯一，禁用账户的会话全部撤销 |
+| `user_sessions` | id, user_id, token_digest, csrf_digest, expires_at, revoked_at?, created_at；token_digest 唯一，按 (user_id,expires_at) 清理 |
+| `auth_login_buckets` | scope, key_digest, window_started_at, attempt_count, expires_at；组合 PK (scope,key_digest,window_started_at)，scope=origin/login，按 expires_at 清理；不存登录名或来源原值 |
+| `workspaces` | id, slug, name, created_at；slug 唯一 |
+| `workspace_members` | workspace_id, user_id, role, created_at；组合 PK，角色 viewer/operator/admin；最后一个有效 admin 禁止移除或降级 |
+| `datasets` | id, workspace_id, name, kind, description, created_by, created_at, archived_at?；替换为 UNIQUE(workspace_id,name)，kind=llm/agent，P1 公开创建 llm |
+| `dataset_versions` | id, workspace_id, dataset_id, version_no, status, checksum?, item_count, created_at, published_at?；UNIQUE(dataset_id,version_no)，draft/published，发布必填 checksum 和 published_at |
+| `dataset_items` | id, workspace_id, dataset_version_id, case_key, ordinal, input JSONB, expectation JSONB, tags text[], created_at；同版本 case_key 与 ordinal 各自唯一，ordinal 非负 |
+| `model_configs` | id, workspace_id, config_key, revision, kind, adapter_key, provider, model_name, provider_endpoint_ref, credential_ref?, credential_id?（P2）, parameters, created_at, disabled_at?；UNIQUE(workspace_id,config_key,revision)，P1 仅 Fake |
+| `audit_events` | id, workspace_id, actor_id, action, resource_type, resource_id, request_id, metadata, created_at；append-only，索引 (workspace_id,resource_type,resource_id,created_at,id) |
 
-| 表 | 字段设计 | 约束与一致性 |
-| --- | --- | --- |
-| `datasets` | `id, name, kind, description, created_by, created_at, archived_at?` | `UNIQUE(name)`；kind 为 llm 或 agent；归档后历史版本可读，禁止新版本、导入、发布及新运行 |
-| `dataset_versions` | `id, dataset_id, version_no, status, checksum?, item_count, created_at, published_at?` | `UNIQUE(dataset_id,version_no)`；draft/published；发布时锁版本行，固定校验和、顺序和数量 |
-| `dataset_items` | `id, dataset_version_id, case_key, ordinal, input JSONB, expectation JSONB, tags text[], created_at` | `UNIQUE(dataset_version_id,case_key)`、`UNIQUE(dataset_version_id,ordinal)`；版本发布后禁止变更 |
-| `model_configs` | `id, config_key, revision, kind, adapter_key, provider, model_name, provider_endpoint_ref, credential_ref?, parameters JSONB, created_at, disabled_at?` | `UNIQUE(config_key,revision)`；用于候选或裁判；revision 内执行配置不可编辑；禁用影响新运行 |
-| `evaluation_profiles` | `id, profile_key, revision, kind, evaluator_config JSONB, judge_model_config_id?, created_at, disabled_at?` | `UNIQUE(profile_key,revision)`；固定规则、rubric、Judge prompt 和指标版本 |
-| `runs` | `id, dataset_version_id, evaluation_profile_id, baseline_run_id?, created_by, idempotency_key, request_hash, status, repeat_count, total_items, token_budget?, cost_budget?, budget_currency?, max_calls?, created_at, started_at?, finished_at?, cancel_requested_at?` | `UNIQUE(created_by,idempotency_key)`；单份请求摘要；从有效明细推导进度 |
-| `run_targets` | `id, run_id, model_config_id, ordinal, execution_snapshot JSONB` | `UNIQUE(run_id,model_config_id)`、`UNIQUE(run_id,ordinal)`；快照保存已解析的非秘密执行与评测版本 |
-| `run_items` | `id, run_id, run_target_id, dataset_version_id, dataset_item_id, repeat_no, status, attempt_count, dispatch_seq, available_at, dispatched_at?, redispatch_count, lease_token?, lease_until?, updated_at` | `UNIQUE(run_target_id,dataset_item_id,repeat_no)`；组合外键强制目标、样本与运行使用对应版本 |
-| `execution_attempts` | `id, run_item_id, attempt_no, stage, outcome?, error_code?, started_at, ended_at?` | `UNIQUE(run_item_id,attempt_no)`；结束失败、重试、过期或取消均有记录，未知用量可为空 |
-| `candidate_artifacts` | `run_item_id PK/FK, source_attempt_id, output JSONB, finish_reason, latency_ms, created_at` | 每执行项一个已提交工件；和最终候选工具轨迹同事务持久化，评分重试可复用 |
-| `tool_calls` | `id, attempt_id, ordinal, tool_name, argument_summary JSONB, output_summary JSONB?, status, latency_ms?, error_code?` | `UNIQUE(attempt_id,ordinal)`；有效轨迹由工件的 `source_attempt_id` 决定；失败/中断轨迹可按尝试排查 |
-| `evaluation_results` | `run_item_id PK/FK, attempt_id?, outcome, final_score?, rule_score?, judge_score?, task_completed?, error_code?, evidence JSONB, created_at` | 每终态执行项一条，取消可无尝试；分数 `numeric(5,4)` 且 0–1。失败和取消的最终分为空 |
-| `outbox_events` | `id, run_item_id, dispatch_seq, available_at, publish_token?, publish_lease_until?, sent_at?, exhausted_at?, publish_attempts, last_error?` | `UNIQUE(run_item_id,dispatch_seq)`；发布超时可重领，独立发布令牌保护回写，耗尽事件退出派发扫描 |
-| `usage_records` | `id, run_item_id, attempt_id, stage, call_no, reserved_tokens, reserved_cost, input_tokens?, output_tokens?, total_tokens?, input_cost?, output_cost?, currency, pricing_version, cost_status, latency_ms?, error_code?, created_at, settled_at?` | stage 为 candidate/judge，`UNIQUE(attempt_id,stage,call_no)`，复合外键约束所属执行项 |
-| `audit_events` | `id, actor_id, action, resource_type, resource_id, request_id, metadata JSONB, created_at` | 追加写入。按 `(resource_type,resource_id,created_at,id)` 索引，不记录敏感原文 |
-| `regression_reports` | `id, run_id, target_id, baseline_run_id, baseline_target_id, policy_revision, status, report JSONB, created_at` | M6，两个目标分别约束到所属运行，按目标配对及策略版本唯一，status 为 passed/failed/insufficient_evidence |
+导入、发布和归档按 dataset → version 加锁。发布后样本及引用不可变；归档保留历史并阻止新运行。checksum 延用已有 canonical UTF-8 JSON 规则，以 ordinal 排列的 case_key、ordinal、input、expectation、tags，键有序且无多余空白，数组顺序保留，SHA-256 十六进制。模型新 revision 按工作空间与 config_key 加事务 advisory lock，禁用保留历史，审计与首次变更同事务。
 
-## 约束和访问路径
+## P2 LLM、运行和用量
 
-- 为 `runs(id,dataset_version_id)`、`run_targets(id,run_id)`、`dataset_items(id,dataset_version_id)` 建组合唯一约束，供 `run_items` 的组合外键使用。结果和候选工件的尝试 ID 以 `(attempt_id,run_item_id)` 约束同一执行项。
-- 外键默认 `RESTRICT`。计数、顺序、耗时和 token 非负，`repeat_no` 从 1 开始。用 CHECK 校验状态值、终态时间和租约字段配对。状态转换由事务条件更新校验。
-- 数据集发布和导入共用版本行锁。发布时按 ordinal 升序构造对象数组，每项包含 `case_key, ordinal, input, expectation, tags`。从数据库读回规范值，按键排序、无多余空白、保留数组顺序，用无 BOM 的 UTF-8 JSON 字节计算 SHA-256 十六进制 checksum。发布时间和 UUID 不参与计算。禁止更新已发布样本，测试覆盖仓储路径及并发导入。
-- 列表索引 `runs(created_at DESC,id DESC)`、`run_items(run_id,status,id)`、`run_items(run_target_id,id)`。到期项索引对 queued/retry_wait 的 `(available_at,id)` 和 running 的 `(lease_until,id)` 分别建立部分索引。
-- 发件箱使用 `(available_at,id) WHERE sent_at IS NULL AND exhausted_at IS NULL` 的部分索引。消息发布频率受冷却限制，清理已发送事件须确保对应执行项已终止并满足审计窗口。
+| 表 | 字段与约束 |
+| --- | --- |
+| `model_credentials` | id, workspace_id, label, revision, ciphertext, nonce, key_version, revoked_at?, created_at, created_by；UNIQUE(workspace_id,label,revision)，每 key_version 的 nonce 唯一；密文含 AEAD tag，AAD 含 workspace_id、id、revision、用途 |
+| `model_prices` | id, workspace_id, model_config_id, pricing_version, currency, input_per_million, output_per_million, created_at；同配置版本唯一，不覆写 |
+| `prompt_versions` | id, workspace_id, prompt_key, revision, content, checksum, created_at；同 key revision 唯一、内容不可变 |
+| `evaluation_profiles` | id, workspace_id, profile_key, revision, kind, evaluator_config JSONB, judge_model_config_id?（P3）, judge_prompt_version_id?（P3）, created_at, disabled_at?；同空间 key+revision 唯一，修订不可覆写 |
+| `runs` | id, workspace_id, dataset_version_id, evaluation_profile_id, baseline_run_id?, created_by, idempotency_key, request_hash, status, repeat_count, total_items, budget_tokens?, budget_cost?, currency?, max_calls?, requested_concurrency, effective_concurrency, progress_seq, created_at, started_at?, finished_at?, cancel_requested_at?；UNIQUE(workspace_id,created_by,idempotency_key)。P3 加 purpose（evaluation/calibration），P4 加 agent_contract_version_id? |
+| `run_targets` | id, workspace_id, run_id, model_config_id, prompt_version_id?, ordinal, execution_snapshot JSONB；同 Run ordinal 唯一，起步同一 Run 内模型配置唯一 |
+| `run_items` | id, workspace_id, run_id, run_target_id, dataset_version_id, dataset_item_id, repeat_no, status, attempt_count, dispatch_seq, available_at, dispatched_at?, redispatch_count, lease_token?, lease_until?, updated_at；UNIQUE(run_target_id,dataset_item_id,repeat_no)，组 FK 对齐 Run、Target、DatasetVersion、Item |
+| `execution_attempts` | id, workspace_id, run_item_id, attempt_no, stage, status, error_code?, started_at, ended_at?；同 Item attempt_no 唯一，复用工件的 attempt 仍独立 |
+| `candidate_artifacts` | run_item_id PK, workspace_id, source_attempt_id, output JSONB, finish_reason, latency_ms, created_at；source_attempt 与 Item 同属 |
+| `evaluation_results` | run_item_id PK, workspace_id, attempt_id?, outcome, rule_score?, final_score?, weight_coverage?, error_code?, evidence JSONB, created_at；P3 加 judge_score?，P4 加 task_completed?；失败和取消 final_score 为空 |
+| `outbox_events` | id, workspace_id, run_item_id, dispatch_seq, available_at, publish_token?, publish_lease_until?, sent_at?, exhausted_at?, publish_attempts, last_error?；同 Item+dispatch_seq 唯一 |
+| `usage_records` | id, workspace_id, run_item_id, attempt_id, stage, call_no, reserved_tokens, reserved_cost, input_tokens?, output_tokens?, total_tokens?, input_cost?, output_cost?, currency, pricing_version, cost_status, latency_ms?, error_code?, created_at, settled_at?；UNIQUE(attempt_id,stage,call_no)，stage=candidate/judge/agent（P2/P3/P4），cost_status=reserved/calculated/unknown |
+| `experiment_manifests` | run_id PK, workspace_id, schema_version, sha256, manifest JSONB, created_at；固定版本和 snapshot，可导出，无凭据 |
+| `run_summaries` | run_id PK, workspace_id, counts JSONB, targets JSONB, source_seq, computed_at, provisional；counts 事务增量，指标异步刷新 |
+| `overview_daily` | workspace_id, utc_day, currency, run_counts, item_counts, usage_counters, quality_counters, computed_at；组合 PK；按 UTC 日投影，跨币种分开 |
 
-## 数据库时间与锁顺序
+锁顺序为 Run → Item → Attempt/Usage，预算预留在 Run 锁内。所有租约判定在锁后取一次数据库 `clock_timestamp()`；`lease_until <= db_now` 过期，旧 Worker 写回必须令牌和序号匹配且未到期。`run_items.available_at` 控制执行领取，`outbox_events.available_at` 控制独立发布重试。候选工件在 Judge 前提交。调用超时/进程丢失保留预留。实际用量超预留记录并阻止新调用，未知费用或 Token 保持 NULL。货币不同的用量分组展示，单 Run 硬预算仅支持同一币种。
 
-- 领取、回收、写回和派发共用 PostgreSQL 时间。锁行后在同一事务取一次 `clock_timestamp()` 判断，避免以事务开始时间或应用主机时间误判。已过期定义为 `lease_until <= db_now`。旧 Worker 写回要求 status 为 running、令牌相符且 `lease_until > db_now`，否则不写工件、结果、尝试或用量。 [PostgreSQL 17 时间函数](https://www.postgresql.org/docs/17/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT)
-- 涉及运行的写事务依次锁 `runs → run_items → execution_attempts → usage_records/outbox_events`。批量项按 ID 顺序锁，锁后重新验证。发布者仅在短事务锁 outbox 行，归还时同样遵守顺序，不持 outbox 锁再取上游锁。数据集写入按 `datasets → dataset_versions` 锁定。
-- `run_items.available_at` 表示执行项何时可被领取，负责业务退避。 `outbox_events.available_at` 表示某条消息何时可被派发，负责 broker 发布退避。事件可晚于执行项生效，消息到达后仍需核验执行项时间和序号。
+## P3 校准、发布证明与来源
 
-## 用量与预算
+| 表 | 字段与约束 |
+| --- | --- |
+| `judge_calibrations` | id, workspace_id, source_run_id, source_target_id, evaluation_profile_id, execution_run_id?, status, trust_status?, thresholds JSONB, gold_hash?, metrics JSONB?, created_by, created_at；source 与 target 同属，唯一 execution_run |
+| `judge_calibration_cases` | id, workspace_id, calibration_id, source_run_item_id, split, locked_labels?, judge_evidence?；同校准源项唯一，split=tune/holdout；冻结后锁定标签 |
+| `calibration_labels` | id, workspace_id, calibration_case_id, actor_id, label_kind, decision, dimensions JSONB, reason, created_at；同 case/actor/kind 唯一，单 case 至多一条裁决，统计只用冻结时的标签 |
+| `release_gate_policies` | id, workspace_id, policy_key, revision, config JSONB, created_by, disabled_at?, created_at；同 key revision 唯一 |
+| `regression_reports` | id, workspace_id, baseline_run_id, baseline_target_id, candidate_run_id, candidate_target_id, policy_id, status, verdict?, report JSONB?, lease_token?, lease_until?, dispatch_after, attempt_count, created_by, created_at；同目标对及 policy_id 唯一，到期报告索引，ready 时固定摘要和配对证据 |
+| `regression_report_pairs` | id, workspace_id, report_id, case_key, ordinal, repeat_no, baseline_item_id?, candidate_item_id?, score_delta?, verdict_change, reason_code；UNIQUE(report_id,case_key,repeat_no)，按 (workspace_id,report_id,ordinal,repeat_no,id) 游标查询，项引用约束到对应目标 |
+| `report_reviews` | id, workspace_id, report_id, actor_id, decision, reason, request_id, created_at；append-only，decision=approved/rejected；不重写报告 |
+| `regression_promotions` | id, workspace_id, source_run_item_id, dataset_version_id, dataset_item_id, actor_id, created_at；同源项和目标草稿唯一，目标 case 与来源在同一事务 |
+| `workspace_api_tokens` | id, workspace_id, token_digest, name, scope, expires_at, revoked_at?, created_by；唯一摘要，P3 仅 reports:read |
 
-- 每次外部调用在发送前插入一条预留，使用 attempt 内从 1 开始递增的 `call_no` 区分调用，Agent 的多步模型请求均为 candidate。价格版本、币种及最大 Token/费用在调用前冻结，金额预留向上取到 8 位小数。预算由锁住的 `runs` 行串行化，基线可在该事务汇总用量记录，避免多 Worker 同时超额预留。
-- `cost_status` 枚举为 reserved、calculated、unknown。calculated 的输入和输出费用由版本化单价乘 Token，缺失任一组成部分时总费用未知，未知分量保留 NULL。Token 与费用分别按已覆盖数和预留数汇总。reserved 和 unknown 按保守预留上限占额度，已知维度按结算值占额度。调用次数按已创建的预留行计算。
-- 实际已提交用量优先统计，`attempt_no > 1` 为重试切片，可另按阶段分组；同一 `call_no` 只结算一次。租约过期时 Dispatcher 将未结算记录置为 unknown，保留上限占用。Fake 不发外部请求，M2 单靠尝试次数限制运行，不生成真实用量账单。
+校准的源输出来自已提交候选工件；只重跑 Judge。报告终态指标、结论、复核和证据引用有独立记录。CI 读取结论时从报告和已验证的复核导出 effective_decision。任一跨工作空间来源不得插入。
 
-## 版本快照与审计
+## P4 Agent
 
-`run_targets.execution_snapshot` 保存数据 checksum、候选/评分配置 revision、检测规则、Judge 配置和版本化价格引用。M4 的 Agent 额外固定 `agent_graph_version`、`tool_registry_version`、`prompt_version`、`git_commit_sha` 以及 `runtime_dependency_versions`，至少涵盖 Python、LangGraph、模型适配器依赖及锁文件摘要。预发从运行详情核对快照与运行工件，缺必需快照字段时拒绝新运行。
+| 表 | 字段与约束 |
+| --- | --- |
+| `agent_contract_versions` | id, workspace_id, contract_key, revision, config JSONB, checksum, created_at, disabled_at?；版本化业务断言、路径、工具注册表和图引用 |
+| `tool_calls` | id, workspace_id, attempt_id, ordinal, tool_name, argument_summary JSONB, output_summary JSONB?, status, latency_ms?, error_code?, created_at；同 Attempt ordinal 唯一；仅有效工件所属尝试用于评分，其他尝试可供排查 |
 
-审计动作包括 `model_config.created`、`model_config.disabled`、`evaluation_profile.created`、`evaluation_profile.disabled`、`dataset_version.published`、`run.cancel_requested`。动作首次生效与审计插入共用事务；重复发布、禁用和取消按原语义返回，幂等重放不重复写同动作。审计仅保存资源标识、前后状态摘要及 Request ID，通过受控只读通道访问。
+## 访问路径与留存
 
-## 事务、迁移与保留
-
-创建运行整批提交。最终完成时在单事务写结果并推进状态。归档数据集不删除历史运行；证据过期按审批执行内容脱敏、清理或整组删除，备份遵循同等留存策略。
-
-Alembic 管理版本，发布前用空库和上一版脱敏快照验证升级。增量迁移按扩展、回填、收缩推进。大表索引构建和回填需在预发演练锁影响。生产在线数据、评分证据和备份的保留期限见 [待确认决策](09-development-progress.md#待确认决策)。
+- 列表索引 `(workspace_id,created_at DESC,id DESC)`，常用 kind/状态过滤加复合索引，先以 EXPLAIN 验证选择性。Run Items 用 `(workspace_id,run_id,status,id)`、`(workspace_id,run_target_id,dataset_item_id,repeat_no)`；对比配对从同版本 item ordinal、repeat_no 和稳定 id 取游标。
+- 执行和发布到期使用部分索引，分别覆盖 `(available_at,id)`、`(lease_until,id)` 和待发送的 Outbox。目标维度指标读取投影；证据只在详情按需读，`(attempt_id,ordinal)` 支持轨迹页。
+- Credential 的密文密钥与备份分离。审计保存元数据与 Request ID，凭据值和原始候选内容不得进入审计。证据到期按 P5 确认策略脱敏或清理，报告证据缺失时显示过期事实，避免将历史记录伪装成可重新核验。
