@@ -74,6 +74,7 @@ def _decode_cursor(signing_key: str, binding: bytes, cursor: str) -> CursorPosit
 def list_model_configs(
     session: Session,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     signing_key: str,
     kind: ModelKind | None,
@@ -81,23 +82,34 @@ def list_model_configs(
     limit: int,
     cursor: str | None,
 ) -> ModelConfigPage:
-    binding = json.dumps(["model-configs", str(actor_id), kind, enabled]).encode("ascii")
+    binding = json.dumps(
+        ["model-configs", str(actor_id), str(workspace_id), kind, enabled, "created_at:id:desc"]
+    ).encode("ascii")
     position = None if cursor is None else _decode_cursor(signing_key, binding, cursor)
-    configs = repository.list_model_configs(
-        session, kind=kind, enabled=enabled, before=position, limit=limit + 1
-    )
-    items = configs[:limit]
-    next_cursor = _encode_cursor(signing_key, binding, items[-1]) if len(configs) > limit else None
-    return ModelConfigPage(
-        items=[ModelConfigSummary.model_validate(config) for config in items],
-        next_cursor=next_cursor,
-    )
+    with session.begin():
+        configs = repository.list_model_configs(
+            session,
+            workspace_id=workspace_id,
+            kind=kind,
+            enabled=enabled,
+            before=position,
+            limit=limit + 1,
+        )
+        items = configs[:limit]
+        next_cursor = (
+            _encode_cursor(signing_key, binding, items[-1]) if len(configs) > limit else None
+        )
+        return ModelConfigPage(
+            items=[ModelConfigSummary.model_validate(config) for config in items],
+            next_cursor=next_cursor,
+        )
 
 
 def create_model_config(
     session: Session,
     payload: ModelConfigCreate,
     *,
+    workspace_id: UUID,
     actor_id: UUID,
     request_id: str,
 ) -> ModelConfigSummary:
@@ -107,9 +119,10 @@ def create_model_config(
         raise ModelConfigError("VALIDATION_ERROR")
 
     with session.begin():
-        config = repository.add_revision(session, **payload.model_dump())
+        config = repository.add_revision(session, workspace_id=workspace_id, **payload.model_dump())
         append_audit_event(
             session,
+            workspace_id=workspace_id,
             actor_id=actor_id,
             action="model_config.created",
             resource_type="model_config",
@@ -121,16 +134,17 @@ def create_model_config(
 
 
 def disable_model_config(
-    session: Session, config_id: UUID, *, actor_id: UUID, request_id: str
+    session: Session, config_id: UUID, *, workspace_id: UUID, actor_id: UUID, request_id: str
 ) -> ModelConfigSummary:
     with session.begin():
-        config = repository.get_for_update(session, config_id)
+        config = repository.get_for_update(session, workspace_id, config_id)
         if config is None:
             raise ModelConfigError("RESOURCE_NOT_FOUND")
         if config.disabled_at is None:
             config.disabled_at = datetime.now(UTC)
             append_audit_event(
                 session,
+                workspace_id=workspace_id,
                 actor_id=actor_id,
                 action="model_config.disabled",
                 resource_type="model_config",
@@ -142,9 +156,15 @@ def disable_model_config(
 
 
 def invoke_model(
-    config: ModelConfig, input_value: ModelValue, *, request_id: str | None = None
+    config: ModelConfig,
+    input_value: ModelValue,
+    *,
+    workspace_id: UUID,
+    request_id: str | None = None,
 ) -> ModelResponse:
     """Invoke a resolved Fake revision outside the caller's database transaction."""
+    if config.workspace_id != workspace_id:
+        raise ModelConfigError("RESOURCE_NOT_FOUND")
     if (config.kind, config.adapter_key, config.provider, config.provider_endpoint_ref) != (
         "llm",
         "fake",

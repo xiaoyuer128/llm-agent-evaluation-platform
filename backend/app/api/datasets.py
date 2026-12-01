@@ -15,13 +15,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.errors import ErrorResponse
 from backend.app.api.security import (
-    Principal,
     Role,
     get_app_settings,
-    get_current_principal,
     require_operator,
     require_viewer,
 )
+from backend.app.api.workspace import ScopedWorkspace
 from backend.app.core.request_context import get_request_id
 from backend.app.core.settings import Settings
 from backend.app.db.session import get_db_session
@@ -93,9 +92,14 @@ class DatasetRoute(APIRoute):
         return with_dataset_errors
 
 
-_COMMON_RESPONSES = {503: {"model": DatasetErrorResponse}}
+_COMMON_RESPONSES = {
+    401: {"model": ErrorResponse},
+    403: {"model": ErrorResponse},
+    404: {"model": ErrorResponse},
+    422: {"model": ErrorResponse},
+    503: {"model": DatasetErrorResponse},
+}
 _CONFLICT_RESPONSE = {409: {"model": DatasetErrorResponse}}
-_MISSING_RESPONSE = {404: {"model": DatasetErrorResponse}}
 _CURSOR_RESPONSE = {400: {"model": DatasetErrorResponse}}
 _UNPROCESSABLE_RESPONSE = {
     422: {"description": "请求或数据集校验失败", "model": ErrorResponse | DatasetErrorResponse}
@@ -109,7 +113,6 @@ dataset_router = APIRouter(
 )
 
 Database = Annotated[Session, Depends(get_db_session)]
-Caller = Annotated[Principal, Depends(get_current_principal)]
 AppSettings = Annotated[Settings, Depends(get_app_settings)]
 Limit = Annotated[int, Query(ge=1, le=200)]
 
@@ -125,16 +128,18 @@ async def empty_action_body(
 def create_dataset(
     payload: DatasetCreate,
     session: Database,
-    caller: Caller,
+    scope: ScopedWorkspace,
     _role: Annotated[Role, Depends(require_operator)],
 ) -> DatasetSummary:
-    return service.create_dataset(session, payload, caller.subject_id)
+    return service.create_dataset(
+        session, payload, workspace_id=scope.workspace_id, actor_id=scope.principal.subject_id
+    )
 
 
 @dataset_router.get("", responses=_CURSOR_RESPONSE)
 def list_datasets(
     session: Database,
-    caller: Caller,
+    scope: ScopedWorkspace,
     settings: AppSettings,
     _role: Annotated[Role, Depends(require_viewer)],
     kind: DatasetKind | None = None,
@@ -144,7 +149,8 @@ def list_datasets(
 ) -> Page[DatasetSummary]:
     return service.list_datasets(
         session,
-        actor_id=caller.subject_id,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
         signing_key=settings.cursor_signing_key.get_secret_value(),
         kind=kind,
         archived=archived,
@@ -153,11 +159,11 @@ def list_datasets(
     )
 
 
-@dataset_router.get("/{dataset_id}/versions", responses=_MISSING_RESPONSE | _CURSOR_RESPONSE)
+@dataset_router.get("/{dataset_id}/versions", responses=_CURSOR_RESPONSE)
 def list_versions(
     dataset_id: UUID,
     session: Database,
-    caller: Caller,
+    scope: ScopedWorkspace,
     settings: AppSettings,
     _role: Annotated[Role, Depends(require_viewer)],
     limit: Limit = 50,
@@ -166,7 +172,8 @@ def list_versions(
     return service.list_versions(
         session,
         dataset_id,
-        actor_id=caller.subject_id,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
         signing_key=settings.cursor_signing_key.get_secret_value(),
         limit=limit,
         cursor=cursor,
@@ -177,15 +184,15 @@ def list_versions(
     "/{dataset_id}/versions",
     status_code=201,
     dependencies=[Depends(empty_action_body)],
-    responses=_MISSING_RESPONSE | _CONFLICT_RESPONSE,
+    responses=_CONFLICT_RESPONSE,
 )
 def create_version(
     dataset_id: UUID,
     session: Database,
-    _caller: Caller,
+    scope: ScopedWorkspace,
     _role: Annotated[Role, Depends(require_operator)],
 ) -> VersionSummary:
-    return service.create_version(session, dataset_id)
+    return service.create_version(session, dataset_id, workspace_id=scope.workspace_id)
 
 
 _JSONL_EXAMPLES = {
@@ -202,8 +209,7 @@ _JSONL_EXAMPLES = {
 
 @dataset_router.post(
     "/{dataset_id}/versions/{version_id}/items:import",
-    responses=_MISSING_RESPONSE
-    | _CONFLICT_RESPONSE
+    responses=_CONFLICT_RESPONSE
     | _UNPROCESSABLE_RESPONSE
     | {
         413: {"model": DatasetErrorResponse},
@@ -223,7 +229,7 @@ async def import_items(
     version_id: UUID,
     request: Request,
     session: Database,
-    _caller: Caller,
+    scope: ScopedWorkspace,
     _role: Annotated[Role, Depends(require_operator)],
     dry_run: Annotated[bool, Query()] = False,
 ) -> ImportSummary:
@@ -232,20 +238,26 @@ async def import_items(
         raise service.DatasetError("UNSUPPORTED_MEDIA_TYPE")
     lines = await service.read_jsonl(request.stream())
     return await run_in_threadpool(
-        service.import_version, session, dataset_id, version_id, lines, dry_run=dry_run
+        service.import_version,
+        session,
+        dataset_id,
+        version_id,
+        lines,
+        workspace_id=scope.workspace_id,
+        dry_run=dry_run,
     )
 
 
 @dataset_router.post(
     "/{dataset_id}/versions/{version_id}:publish",
     dependencies=[Depends(empty_action_body)],
-    responses=_MISSING_RESPONSE | _CONFLICT_RESPONSE | _UNPROCESSABLE_RESPONSE,
+    responses=_CONFLICT_RESPONSE | _UNPROCESSABLE_RESPONSE,
 )
 def publish_version(
     dataset_id: UUID,
     version_id: UUID,
     session: Database,
-    caller: Caller,
+    scope: ScopedWorkspace,
     _role: Annotated[Role, Depends(require_operator)],
 ) -> VersionSummary:
     request_id = get_request_id()
@@ -254,7 +266,8 @@ def publish_version(
         session,
         dataset_id,
         version_id,
-        actor_id=caller.subject_id,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
         request_id=request_id,
     )
 
@@ -262,12 +275,11 @@ def publish_version(
 @dataset_router.post(
     "/{dataset_id}:archive",
     dependencies=[Depends(empty_action_body)],
-    responses=_MISSING_RESPONSE,
 )
 def archive_dataset(
     dataset_id: UUID,
     session: Database,
-    _caller: Caller,
+    scope: ScopedWorkspace,
     _role: Annotated[Role, Depends(require_operator)],
 ) -> DatasetSummary:
-    return service.archive_dataset(session, dataset_id)
+    return service.archive_dataset(session, dataset_id, workspace_id=scope.workspace_id)

@@ -12,12 +12,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from backend.app.api.errors import ErrorInfo, ErrorResponse
-from backend.app.api.security import (
-    Principal,
-    get_app_settings,
-    get_current_principal,
-    require_admin,
-)
+from backend.app.api.security import get_app_settings, require_admin
+from backend.app.api.workspace import ScopedWorkspace
 from backend.app.core.request_context import get_request_id
 from backend.app.core.settings import Settings
 from backend.app.db.session import get_db_session
@@ -70,13 +66,13 @@ model_config_router = APIRouter(
     route_class=ModelConfigRoute,
     responses={
         401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
 )
 
 Database = Annotated[Session, Depends(get_db_session)]
-Caller = Annotated[Principal, Depends(get_current_principal)]
 AppSettings = Annotated[Settings, Depends(get_app_settings)]
 Limit = Annotated[int, Query(ge=1, le=200)]
 
@@ -90,7 +86,7 @@ async def _empty_action_body(
 
 @model_config_router.get("", responses={400: {"model": ErrorResponse}})
 def list_model_configs(
-    caller: Caller,
+    scope: ScopedWorkspace,
     settings: AppSettings,
     session: Database,
     kind: ModelKind | None = None,
@@ -100,7 +96,8 @@ def list_model_configs(
 ) -> ModelConfigPage:
     return service.list_model_configs(
         session,
-        actor_id=caller.subject_id,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
         signing_key=settings.cursor_signing_key.get_secret_value(),
         kind=kind,
         enabled=enabled,
@@ -116,23 +113,33 @@ def list_model_configs(
     responses={403: {"model": ErrorResponse}},
 )
 def create_model_config(
-    payload: ModelConfigCreate, session: Database, caller: Caller
+    payload: ModelConfigCreate, session: Database, scope: ScopedWorkspace
 ) -> ModelConfigSummary:
     request_id = get_request_id()
     assert request_id is not None
     return service.create_model_config(
-        session, payload, actor_id=caller.subject_id, request_id=request_id
+        session,
+        payload,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
+        request_id=request_id,
     )
 
 
 @model_config_router.post(
     "/{config_id}:disable",
     dependencies=[Depends(require_admin), Depends(_empty_action_body)],
-    responses={403: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    responses={403: {"model": ErrorResponse}},
 )
-def disable_model_config(config_id: UUID, session: Database, caller: Caller) -> ModelConfigSummary:
+def disable_model_config(
+    config_id: UUID, session: Database, scope: ScopedWorkspace
+) -> ModelConfigSummary:
     request_id = get_request_id()
     assert request_id is not None
     return service.disable_model_config(
-        session, config_id, actor_id=caller.subject_id, request_id=request_id
+        session,
+        config_id,
+        workspace_id=scope.workspace_id,
+        actor_id=scope.principal.subject_id,
+        request_id=request_id,
     )
