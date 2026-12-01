@@ -1,70 +1,35 @@
 # 08 部署与运维
 
-状态 **设计基线 v0.2**。以下服务名、配置和命令是 M1 起的交付契约，当前尚无运行环境。
+**v1.0 自托管设计。** 当前 Compose 只声明 PostgreSQL 容器。完整应用和线上环境按阶段交付。
 
-## 环境布局
+## 当前可运行范围
 
-| 环境 | 服务 | 数据与访问 |
+准备 Git、Python 3.12、uv 与 Docker Compose v2。`uv sync --locked` 后可运行 Ruff、单元和 API 测试。当前 Compose 采用 PostgreSQL 17，开发端口仅绑 `127.0.0.1:5432`，命名卷保存数据；卷重启持久化仍待 P1 验收。开发默认密码位置仅供本地占位。
+
+1. 执行 `docker compose config --quiet`、`docker compose up -d --wait postgres`。
+2. 将 `.env.example` 作为环境变量设置模板；当前 Settings 从进程环境读取，配置匹配的 `DATABASE_URL` 和 `CURSOR_SIGNING_KEY`；启用本地认证需同时提供 `DEV_AUTH_TOKEN`、`DEV_AUTH_ROLE` 和 `DEV_AUTH_SUBJECT_ID`。
+3. 执行 `uv run --locked alembic upgrade head`、`uv run --locked alembic current`，确认 `0001_m1_core`，再运行 `uv run --locked uvicorn backend.app.main:app`。开发探针与 Swagger 可访问；正式身份流程待 P1。
+4. PostgreSQL 集成测试只用名称以 `_test` 结尾且与开发库独立的 `TEST_DATABASE_URL`，运行 `uv run --locked pytest -m integration tests/integration`。
+
+## 目标服务与启动
+
+| 阶段 | Compose 服务 | 退出验证 |
 | --- | --- | --- |
-| 本地与 CI | M1 启动 api、migrate、postgres；M2 加入 redis、worker 和 dispatcher；M5 加入独立 Vue 3 构建 | M1/M2 用 Fake Model Provider。M5 前端代理至 FastAPI。PostgreSQL 在开发用 loopback 绑定，预发与生产内网访问 |
-| 预发 | 与生产同镜像，将数据库和 Redis 置于独立网络 | 经审批的测试密钥、配额和脱敏集，验证迁移、积压和备份 |
-| 生产 | TLS 网关、Vue 3 静态工件、API 实例、Worker 池、调度实例、独立 PostgreSQL/Redis | 同源交付管理台与 API；网关验证身份，应用校验授权；供应商和数据库走受控网络 |
+| P1 | postgres、migrate、api、caddy；Caddy 提供 Vue 静态包并同源代理 | 从空环境执行 migration one-shot，再首次登录并发布样本；隔离环境验证持久化、重启和升级 |
+| P2 | 增加 redis、dispatcher、worker，启用真实适配器 | 停 Redis 后仍能受理，恢复后积压可收敛，出站仅 Worker |
+| P3–P4 | 复用上述服务运行校准、报表和 Agent；禁止特权运行工具 | 独立限额、模型费用对账、Trace 脱敏和证据绑定 |
+| P5 | 在已评审域名启用正式 HTTPS、监控及备份演练 | TLS、审计、备份恢复、滚动或停机发布回滚说明、V1-51/52 证据 |
 
-API、Worker、dispatcher 与 migrate 复用应用镜像，使用非 root 用户。Compose 通过 `service_healthy` 等待基础设施，通过 `service_completed_successfully` 等待迁移。生产以单独的迁移作业控制 schema 版本和升级顺序，不由 API 副本并行迁移。 [Docker Compose 启动顺序](https://docs.docker.com/compose/how-tos/startup-order/)
+目标只有 Caddy 暴露 80/443，数据库和 Redis 在私网。开发绑定 loopback。`/api/v1/*` 及探针代理给 FastAPI，其他可访问路径回落 Vue；为 SSE 禁用代理缓冲。按 postgres healthy → 迁移容器完成 → API/Worker → Caddy 检查，启动应用不自动迁移。API 通用处理期限初始 5 秒（流式导入、SSE 独立限时），代理错误使用可重试 503/504 语义，用户界面保留可用的 Request ID。P1 固定 Node LTS 与前端 lockfile 的具体版本，CI 再验证 uv、Ruff、pytest、构建、Compose 和 Playwright。生产用版本化不可变镜像，以 SHA 和 SBOM 记录候选版。
 
-## 配置契约
+## 密钥与配置
 
-| 配置 | 说明 |
-| --- | --- |
-| APP_ENV、LOG_LEVEL | 环境标识和结构化日志级别 |
-| DEV_AUTH_TOKEN、DEV_AUTH_ROLE、CURSOR_SIGNING_KEY | 开发身份及游标签名。开发身份仅在 local/test 启用，真实凭证与签名密钥不进仓库 |
-| DATABASE_URL、CELERY_BROKER_URL | 由环境或密钥服务注入，M1 使用 DATABASE_URL，M2 加入 CELERY_BROKER_URL。生产开启加密和最小权限 |
-| AUTH_ISSUER、AUTH_AUDIENCE | 企业身份源确认后启用。M1 仅支持 local/test 安全身份，生产模式缺少正式认证时拒绝就绪 |
-| MODEL_PROVIDER_MODE、MODEL_CONFIG_FILE | 本地默认 fake；M3 读取服务端配置及秘密引用。真实模式启用前配置 HTTPS 白名单、受控出口和价格/预算 |
-| MAX_RUN_ITEMS、WORKER_CONCURRENCY | 首轮单次运行上限 1,000；Worker 并发对应每个 prefork 实例的子进程数，按队列压测确定 |
-| CANDIDATE_TIMEOUT_S、JUDGE_TIMEOUT_S、ITEM_LEASE_S | 初始值 25、25、150；与任务硬超时和 Redis 可见性配置一起验证 |
-| RUN_TOKEN_BUDGET、RUN_COST_BUDGET、RUN_MAX_CALLS、RUN_BUDGET_CURRENCY | M3 真实模式必须显式配置正额度及统一计费币种，接入前核验价格上界 |
-| DISPATCH_INTERVAL_S、REDIS_VISIBILITY_TIMEOUT_S | 调度扫描间隔与 300 秒可见性初始值 |
-| OTEL_EXPORTER_OTLP_ENDPOINT | 可选，配置日志和链路采集目标 |
+- P1 初始 admin 和用户由受控主机 CLI 建立，密码经安全输入读取并用 Argon2id 入库；部署后及时禁用开发认证。P1 生产模式在账户服务或 schema 不可用时保持 fail closed。
+- P2 `MODEL_CREDENTIAL_KEYS_FILE` 挂载 AES-256-GCM 独立 key ring，不在 Compose YAML、镜像和应用日志嵌入密钥。受控 CLI 按 workspace 和管理员主体登记或轮换，生成新的不可变凭据 revision，Worker 依 `key_version` 解密。API/浏览器只收受控端点引用与凭据 ID，备份和密钥独立保存。先上线新 key 再重加密或产生新 revision，确认旧数据保留期与恢复验证后才撤旧 key。
+- 模型端点配置由运维部署，禁止 URL 或秘密从表单进入。Run 限额、出站超时、Redis broker/cache 连接和会话配置分别注入。合成样本、凭据轮换和外发须经审批，预发无默认付费密钥。
 
-Redis 使用独立实例或专用部署，启用持久化与 noeviction 策略。Redis 发生数据丢失时由 PostgreSQL 恢复派发。真实端点只从受控配置读取。生产出站限制见 [Endpoint 与运行预算](03-architecture.md#endpoint-与运行预算)；镜像、日志和公开仓库不保存环境密钥或生产样本。
+## 发布、监控与恢复
 
-## M1 本地和 CI 启动顺序
-
-```powershell
-Copy-Item .env.example .env
-# 先将本地占位值替换成隔离开发配置，再启动服务。
-docker compose config --quiet
-docker compose up -d --build
-docker compose ps -a
-Invoke-RestMethod http://localhost:8000/health/ready
-docker compose logs --tail=100 api migrate
-```
-
-迁移作业应成功退出，其余进程应运行且必要依赖就绪。M1 冒烟验证探针，用 `uv run --locked python -m scripts.smoke_m1` 在本地验证数据集导入、发布和领域评分。M2 加入 fake 模型端到端脚本，验证提交运行、按 ID 查询和结果对账。查看失败时先定位 `run_id`，再按执行项和尝试号读脱敏日志。正常停机使用 `docker compose down` 保留数据卷。
-
-M5 前端构建产物按提交版本发布。网关优先匹配 `/api/v1` 到 FastAPI，管理台页面支持客户端路由回退。模型凭据只注入服务端。Worker 扩容前核对供应商并发、请求与 Token 额度以及数据库连接池容量。按 LLM 与 Agent 队列分别调整进程数、观察积压和 429，详细采样见 [Worker 并发压测](06-test-plan.md#worker-并发压测)。
-
-## 发布和回滚
-
-1. CI 运行 lint、契约、基础设施与迁移检查，构建按摘要标识的镜像，记录提交、锁文件、镜像与迁移版本。
-2. 预发恢复脱敏数据，验证迁移、从 Redis 中断恢复、Worker 优雅退出及 fake 端到端（M2 起）。
-3. 生产发布前确认备份点及数据库升级路径。先执行向后兼容扩展，再滚动发布 API、调度和 Worker，必要时暂停提交并排空在途任务。待旧版全退后收缩 schema。
-4. API 探针、积压和错误率恶化时停止扩大发布。兼容 schema 下恢复上一版镜像；破坏性变化按数据恢复预案执行，先保留事故证据与恢复点。
-
-## 监控和故障处置
-
-| 信号 | 处置 |
-| --- | --- |
-| API P95 > 500 ms 或 5xx ≥ 1% 持续 10 分钟（试点阈值） | 核对 DB 连接池、锁等待、慢查询与新版本，必要时回滚 API |
-| 最老待派发项 > 120 秒、队列持续增长（试点阈值） | 检查 Redis、调度租约、Worker 并发和供应商配额，恢复后核对执行项和结果 |
-| 429 或供应商错误突增 | 分候选/裁判确认请求预算，降低并发、暂停该配置，避免手动全量重投 |
-| 租约回收、重试耗尽、裁判解析失败突增 | 检查硬超时、供应商 schema 与最近发布，按错误码隔离配置 |
-| 数据库不可用 | API 返回 503；恢复连接后确认迁移版本和活跃租约，再恢复派发 |
-| 日志疑似泄露 | 关闭相关字段输出、轮换凭据、按组织流程审计访问和影响 |
-
-M3 监控 candidate/judge 各自的延迟、429、错误、成本、未知预留和预算拒绝。所有告警由生产值班人或团队接收，标签使用有限枚举。准备度检查数据库和 schema，Redis 与供应商健康通过独立监测体现。
-
-## 备份和恢复
-
-生产候选方案为日常自动备份及可用时点恢复的 PostgreSQL 备份，定期恢复到隔离环境。记录最近可恢复时间、实际恢复时长和校验和。恢复前暂停写入和派发，避免旧消息重复执行；恢复后使用干净/独立的 broker 命名空间，从数据库状态扫描恢复非终态执行项，按样本、运行和结果对账后逐步放量。备份加密、保留期和恢复指标由正式环境决策确认。
+- P5 配置结构化日志及监控，跟踪 API/SQL P95、SSE 延迟、池等待、Outbox 积压年龄、运行终态计数、Worker 重试/过期租约、费用未知/超额、Redis 可用与投影滞后。使用受控指标标签，按工作空间权限查询证据。外部探针和监控访问受保护。
+- 迁移前备份且检查兼容，暂停需要的写入和 Dispatch，先迁移再启新版，验证 API/readiness、浏览器和真实候选小样本。代码可回滚时保留兼容 schema；不可逆迁移用隔离验证的备份恢复，将报告和证据逐项对账。
+- PostgreSQL 做加密备份和可用时点恢复演练，备份覆盖业务数据、审计和 Manifest。暂定 RPO ≤24 h、RTO ≤4 h，均待 P5 确认和实测。恢复到隔离库并以干净 Redis broker 启动，从数据库重扫非终态执行项，并核对版本、行数、校验和、历史报告。正式域名、部署提供方、留存期及值班人见 [待审查决策](09-development-progress.md#待审查决策)。

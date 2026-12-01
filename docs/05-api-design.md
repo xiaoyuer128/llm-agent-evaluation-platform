@@ -1,158 +1,142 @@
-# 05 API 接口设计
+# 05 API 接口契约
 
-状态 **设计基线 v0.2** · JSON API
+**v1.0 设计 · 路由按 P1–P4 启用。** 当前实现仅健康检查、数据集与模型配置。现有路径保留，P1 开始要求生产会话和工作空间，详见 [开发进度](09-development-progress.md) 与 [页面映射](12-product-experience.md)。
 
-## 约定
+## 通用协议
 
-业务接口前缀为 `/api/v1`，请求认证用 `Authorization: Bearer <token>`。生产采用经确认的身份源，本地测试可注入角色。JSON 时间用 UTC，ID 用 UUID，缺失指标用 `null`。响应携带 `X-Request-ID`。列表默认 50 条、最多 200 条，返回 `items` 和 `next_cursor`。游标绑定查询条件，以稳定排序键加 ID 做键集分页。运行列表按 `created_at,id` 倒序，样本列表按 `id` 升序。
+- 业务前缀 `/api/v1`。JSON UTF-8，示例写相对路径。UUID 使用字符串，时间 RFC 3339 UTC，计数用整数，评分和金额用十进制字符串。`?` 表示可省略，`|null` 表示可用 null；缺省规则在表中标出。JSON 对象拒绝额外字段。含源码的模型、工具输出只作不可信纯文本。
+- 工作空间路由必带 `X-Workspace-ID: UUID`。Web 会话 `eval_session` 为 HttpOnly、SameSite=Lax，HTTPS 使用 Secure；`eval_csrf` 为同源可读 Cookie，写请求检查 Exact Origin、`X-CSRF-Token` 与服务端摘要。登录检查 Origin 与 JSON Content-Type。P3 CI 专用 Bearer 只可读本空间报告。跨空间资源、无成员关系返回 404，空间内角色不足返回 403。
+- List 默认为 `limit=50`、范围 1–200，`cursor?:string`，返回 `Page<T>={items:T[],next_cursor:string|null}`。经签名游标绑定主体、工作空间、资源、筛选、排序；篡改或口径变化为 400。默认 `(created_at,id) DESC`，版本按 `version_no DESC`，样本按 `(ordinal,repeat_no,id) ASC`，Trace 按 `ordinal ASC`。修改筛选重置游标。
+- 错误 `{"error":{"code":"...","message":"...","request_id":"...","details":[]}}`，校验详情仅安全 `{loc:(string|integer)[],type:string}`。导入详情为 `{line:integer,field:string,reason:string}[]`。所有响应回传 `X-Request-ID`。创建返回 201，异步受理返回 202 并带 `Location`，注销／撤销等空成功为 204。
 
-## 路由
+## P1 账号与工作空间
 
-| 方法与路径 | 权限 | 正常返回 | 用途和边界 | 阶段 |
-| --- | --- | --- | --- | --- |
-| GET /health/live | 探针 | 200 | 进程存活 | M1 |
-| GET /health/ready | 探针 | 200 | PostgreSQL 与 schema 可用。M2 起 Redis 异常时仍可受理运行并记录积压 | M1 |
-| GET /api/v1/model-configs | viewer | 200 | 按 kind、可用状态查询元数据 | M1 |
-| POST /api/v1/model-configs | admin | 201 | 创建不可变 revision，端点仅接受受控引用 | M1 |
-| POST /api/v1/model-configs/{config_id}:disable | admin | 200 | 停止用于新运行，保留历史配置和证据 | M1 |
-| GET /api/v1/evaluation-profiles | viewer | 200 | 按 kind、可用状态列出版本化评分配置 | M2 |
-| POST /api/v1/evaluation-profiles | admin | 201 | 固定规则、权重、裁判版本和 rubric | M2 |
-| POST /api/v1/evaluation-profiles/{profile_id}:disable | admin | 200 | 停止用于新运行，保留历史配置和证据 | M2 |
-| POST /api/v1/datasets | operator | 201 | 创建数据集，必填 name、kind | M1 |
-| GET /api/v1/datasets | viewer | 200 | 支持 kind、archived 过滤 | M1 |
-| GET /api/v1/datasets/{dataset_id}/versions | viewer | 200 | 读版本摘要、样本数和校验和 | M1 |
-| POST /api/v1/datasets/{dataset_id}/versions | operator | 201 | 创建空草稿，服务端分配 version_no | M1 |
-| POST /api/v1/datasets/{dataset_id}/versions/{version_id}/items:import | operator | 200 | application/x-ndjson 导入；dry_run=true 时仅校验 | M1 |
-| POST /api/v1/datasets/{dataset_id}/versions/{version_id}:publish | operator | 200 | 发布非空草稿；重复发布返回同一版本摘要 | M1 |
-| POST /api/v1/datasets/{dataset_id}:archive | operator | 200 | 停止写入和新运行，保留历史 | M1 |
-| POST /api/v1/runs | operator | 202 | 创建批量评测，必须提供 Idempotency-Key | M2 |
-| GET /api/v1/runs | viewer | 200 | 支持 status、dataset_version_id 过滤 | M2 |
-| GET /api/v1/runs/{run_id} | viewer | 200 | 返回运行、计数与候选级摘要 | M2 |
-| POST /api/v1/runs/{run_id}:cancel | operator | 202 | 首次接受或取消处理中返回 202；已取消返回 200，其他终态返回 409 | M2 |
-| GET /api/v1/runs/{run_id}/items | operator | 200 | 支持 target_id、status、error_code 过滤 | M2 |
-| GET /api/v1/runs/{run_id}/items/{item_id} | operator | 200 | 样本输入摘要、候选工件、评分证据和尝试摘要 | M2 |
-| GET /api/v1/runs/{run_id}/comparison | operator | 200 | 同 Run 多候选按样本对照 | M5 |
-| POST /api/v1/runs/{run_id}/regression-reports | operator | 201 / 200 | 生成有限规模的 P1 报告，同参数重放返回已存报告 | M6 |
-| GET /api/v1/runs/{run_id}/regression-reports/{report_id} | operator | 200 | 查询报告、差异和证据 | M6 |
-| GET /api/v1/runs/{run_id}/items/{item_id}/tool-calls | operator | 200 | 默认返回已提交工件轨迹，可按 attempt_no 筛选；按 ordinal 顺序分页 | M4 |
-
-M1 仅实现标为 M1 的路由，运行及其下属路由从 M2 按此契约直接注册，M1 的 Fake 评测通过领域服务和脚本执行。M3 扩展真实供应商、Judge 与预算字段。父资源和子资源一起校验。不存在或跨资源归属的 ID 返回 404。评价配置的量纲和算法由版本管理。
-
-## 通用 Schema
-
-JSON 对象拒绝额外字段，字符串空白规范和大小上限由各 Schema 固定。除标为可空的字段外拒绝显式 null。所有时间为 RFC 3339 UTC，所有 ID（包括路径参数）为 UUID。
-
-列表请求接收 Query `limit: int=50`（1–200）与 `cursor?: string`。响应 `Page<T>={items: T[], next_cursor: string|null}`。游标为带版本的签名不透明字符串，包含资源范围、主体、排序键及规范化过滤条件，不包含敏感内容。无效、篡改或过滤条件变化返回 400 `INVALID_CURSOR`。对可变过滤条件，分页仅保证稳定数据下的确定顺序。运行按 `(created_at,id)` 降序，版本按 `version_no` 降序，样本按 `item_id` 升序，其余元数据按 `(created_at,id)` 降序。轨迹页只使用一个尝试，按 ordinal 升序。
-
-探针响应 `{status: "ok"}` 或 `{status: "ready"}`，未就绪返回 503 错误。M1 本地/测试接入真实应用的受控开发身份或测试依赖注入，生产身份和授权按部署设计配置。
-
-列表通用过滤为 `kind?: Kind`，适用于数据集、模型配置和评分配置。数据集另有 `archived?: bool`，配置另有 `enabled?: bool`，省略时返回所有状态。运行列表过滤为 `status?: RunStatus, dataset_version_id?: UUID`。过滤字段有类型或取值错误时返回 422。
-
-## 管理请求字段
-
-| 资源 | 创建请求 | 成功响应关键字段 |
+| 路由 | 输入／校验 | 响应与权限 |
 | --- | --- | --- |
-| ModelConfig | `config_key: string, kind: Kind, adapter_key: string, provider: string, model_name: string, provider_endpoint_ref: string, parameters: object={}` | `id: UUID, config_key: string, revision: int, kind: Kind, provider: string, model_name: string, disabled_at: datetime\|null` |
-| EvaluationProfile | `profile_key: string, kind: Kind, evaluator_config: object, judge_model_config_id?: UUID\|null=null` | `id: UUID, profile_key: string, revision: int, kind: Kind, disabled_at: datetime\|null` |
-| Dataset | `name: string`（去首尾空白后 1–120 字符），`kind: Kind`，`description: string=""`（最多 2,000 字符） | `id: UUID, name: string, kind: Kind, description: string, created_at: datetime, archived_at: datetime\|null` |
-| DatasetVersion | 可省略 Body，否则为空对象。沿用路径中的 dataset_id | `id: UUID, dataset_id: UUID, version_no: int, status: draft\|published, item_count: int, checksum: string\|null, published_at: datetime\|null` |
+| POST /auth/login | `{login_name: string(1–64), password:string(1–1024)}`；失败限流不区分账户 | 200 `{user_id,login_name,expires_at}`，设置两个 Cookie；401 `INVALID_CREDENTIALS`，429 |
+| GET /auth/session | 无 | 已登录 200 `{user_id,login_name,expires_at}`；401；无需工作空间 |
+| POST /auth/logout | 空 Body，已登录且 CSRF 有效 | 204 撤销当前会话并清 Cookie；无需工作空间 |
+| GET /workspaces | Page，无工作空间头 | 已登录 200 `Page<{id,slug,name,role}>`，只返回有成员资格的空间 |
+| GET /workspace-members | Page，`role?:Role` | admin 200 `Page<{user_id,login_name,role,created_at}>` |
+| PUT /workspace-members/{user_id} | `{role:viewer\|operator\|admin}`，账户由主机管理入口预建 | admin 200 `{user_id,login_name,role,created_at}`，404 无用户，409 `LAST_ADMIN` |
+| DELETE /workspace-members/{user_id} | 无 | admin 204，409 `LAST_ADMIN`，404 无成员 |
+| GET /health/live、GET /health/ready（根路径） | 无 | 探针 200 `{status:ok}` 或 `{status:ready}`；未就绪 503。保留当前根路径 |
 
-Kind 枚举为 llm/agent。M1 仅接受 llm 和注册的 fake 适配器。创建与禁用返回对应资源，归档返回 Dataset，发布返回 DatasetVersion。路由上的管理动作接受空 Body，重复禁用、归档或发布返回已生效的资源。创建/列出的字段类型与响应 Schema 一致。配置键为 1–64 位 ASCII 字母、数字、下划线或连字符，其他标识为 1–128 字符。配置 revision 由服务端按键编号，创建新 revision 保留原记录。服务端按适配器验证 parameters，评分配置含规则、维度、权重和版本引用。需要裁判时裁判配置必须支持结构化判分。借用已禁用配置提交新运行返回 409，原请求的幂等重放仍有效。配置接口拒绝 URL、API Key 和 `credential_ref`。真实模式根据 `provider_endpoint_ref` 从服务端配置解析凭据引用。M1 的 fake `adapter_key`、`provider` 和 `provider_endpoint_ref` 固定为 `fake`，`model_name` 为注册的夹具名，`parameters` 由适配器 schema 验证。M2 评分配置按规则名称和正权重校验，M3 支持 Judge。未批准的端点引用返回 422 `ENDPOINT_NOT_ALLOWED`。
+登录会话固定 12 小时（待安全验收），注销、禁用账号即时拒绝新请求。登录尝试初始采用 15 分钟窗口，每来源 30 次、每登录名 5 次上限，触发时 429 与 Retry-After，计数在密码检查前原子更新。工作空间撤权使原请求与游标访问失效；流在周期校验中关闭。
 
-## 导入契约
+## P1 数据集与模型配置
 
-Query 参数 `dry_run: bool=false` 显式放在 URL，例如 `?dry_run=true`。Body 是 `application/x-ndjson` 原始字节流，且只能提交 UTF-8，至少一行合法样本。每行至少含 `case_key`、`input`、`expectation`，可带 `tags`。每行 `case_key: string` 为 1–128 字符，`input: object` 与 `expectation: object` 必填，`tags: string[]=[]` 最多 20 个，每项 1–64 字符。样本键在版本内唯一，错误行号从 1 开始。仅草稿允许导入和预览。数据种类决定载荷 schema。输入以 UTF-8 计大小，支持最多 1,000 行和 5 MiB。验证整个批次后追加，重复 case_key 或任一无效行使整批失败。按行返回错误索引。预览不占用顺序号，正式导入重新校验。
+通用资源
 
-```json
-{"case_key":"faq-001","input":{"question":"订单取消后可以恢复吗？"},"expectation":{"accepted_answers":["不能恢复"]},"tags":["faq","zh"]}
-```
+| 类型 | 字段 |
+| --- | --- |
+| Dataset | `{id,name,kind,description,created_at,archived_at:datetime\|null}` |
+| DatasetVersion | `{id,dataset_id,version_no:int,status:draft\|published,item_count:int,checksum:string\|null,published_at:datetime\|null}` |
+| DatasetItem | `{id,case_key,ordinal,input:object,expectation:object,tags:string[]}` |
+| ModelConfig | `{id,config_key,revision:int,kind,provider,model_name,disabled_at:datetime\|null}`；列表过滤枚举 kind 为 llm/agent，Agent 开启于 P4 |
 
-LLM 样本的 `input.question` 必填，`expectation` 按规则类型存储可接受答案或参考值，可补开放题参考答案。Agent 样本的 `input` 含 `task` 与 `fixture_key`，`expectation` 含 `completion_assertions` 与 `allowed_tool_paths`。断言与参数匹配使用受支持的结构化操作符。M1 的规则期望允许 `accepted_answers: string[]`（非空）、`numeric: {value: decimal string, abs_tol?: decimal string, rel_tol?: decimal string}` 或 `json: {value: JSON}`，至少一种。数值由 Decimal 严格校验，容差默认 "0" 且非负。开放题参考答案从 M3 起生效。导入返回 `{version_id: UUID, dry_run: bool, valid_count: int, inserted_count: int, item_count: int}`，dry_run 时 `inserted_count=0`，`item_count` 为当前持久化数量。
-
-`input.question` 为非空字符串，字段大小由导入总限额约束。接受 LF 和 CRLF，允许最后一个换行符。空行和 UTF‑8 解码错误按导入校验失败处理。发布空草稿返回 422 `DATASET_VERSION_EMPTY`，已归档数据集上的新建、导入、发布返回 409 `DATASET_ARCHIVED`。已经发布的版本重放发布仍返回原摘要。
-
-## 提交运行
-
-| Request 字段 | 类型和默认 | 校验 |
+| 路由 | 输入／校验 | 响应与权限 |
 | --- | --- | --- |
-| dataset_version_id | UUID，必填 | 已发布、数据集未归档 |
-| model_config_ids | UUID[]，必填 | 1–5 个互异且启用，保留顺序 |
-| evaluation_profile_id | UUID，必填 | 启用且匹配数据种类 |
-| repeat_count | int，默认 1 | 1–3，执行项总数最多 1,000 |
-| baseline_run_id | UUID 或 null，默认 null | 可读取的终态运行，M6 检查配对资格 |
-| token_budget | int 或 null，默认 null，M3 | 提供时为正整数且不超过服务端额度 |
-| cost_budget | decimal string 或 null，默认 null，M3 | 大于 0，最多 8 位小数，币种由服务端确定，不能超过服务端额度 |
-| max_calls | int 或 null，默认 null，M3 | 提供时为正整数且不超过服务端额度 |
+| GET /datasets | Page，`kind?:llm\|agent,archived?:bool` | viewer 200 `Page<Dataset>` |
+| POST /datasets | `{name:string(1–120),kind:llm,description?:string(0–2000)=""}` | operator 201 Dataset，409 `DATASET_NAME_CONFLICT` |
+| GET /datasets/{dataset_id}/versions | Page | viewer 200 `Page<DatasetVersion>` |
+| POST /datasets/{dataset_id}/versions | 无或 `{}` | operator 201 DatasetVersion，409 `DATASET_ARCHIVED` |
+| GET /datasets/{dataset_id}/versions/{version_id}/items | Page，`case_key?:string(1–128)` 精确过滤 | operator 200 `Page<DatasetItem>`，404 检查父子归属 |
+| POST /datasets/{dataset_id}/versions/{version_id}/items:import | Query `dry_run:bool=false`，`application/x-ndjson`；UTF-8，最多 5 MiB / 1,000 行 | operator 200 `{version_id,dry_run,valid_count,inserted_count,item_count}`，409 不可变／已归档，413、415、422 导入错误 |
+| POST /datasets/{dataset_id}/versions/{version_id}:publish | 无或 `{}`，草稿非空 | operator 200 DatasetVersion，409 已归档，422 `DATASET_VERSION_EMPTY`；重放已发布版本返原摘要 |
+| POST /datasets/{dataset_id}:archive | 无或 `{}` | operator 200 Dataset；重复归档保留原时间，历史可读 |
+| GET /model-configs | Page，`kind?,enabled?:bool`；省略 enabled 时返回所有状态 | viewer 200 `Page<ModelConfig>` |
+| POST /model-configs | `{config_key:string(1–64),kind:llm,adapter_key,provider,model_name,provider_endpoint_ref,parameters?:object={},credential_id?:UUID}`；P1 Fake 固定适配器和引用为 `fake`，P2 真实允许已注册端点和 credential_id，P4 扩 kind | admin 201 ModelConfig，422 `ENDPOINT_NOT_ALLOWED` 或 `CONFIG_KIND_MISMATCH` |
+| POST /model-configs/{config_id}:disable | 无或 `{}` | admin 200 ModelConfig；锁行并记录首次禁用，重复返回同一时间 |
 
-预算字段在 M2 仅接受省略或 null。M3 的 null 表示应用服务端默认上限。非空预算和默认值规范化后参与幂等摘要，服务端解析出的有效预算与币种持久化。计算摘要使用请求中的 null，避免服务端默认配置变化破坏原重放。
+导入行 `{case_key:string(1–128),input:object,expectation:object,tags?:string[]=[]}`，至多 20 个标签、每个 1–64 字符，拒绝空行及无效 UTF-8，可用 LF/CRLF。LLM input 为 `{question:string}`，expectation 至少一项 `{accepted_answers?:string[],numeric?:{value:decimal,abs_tol?:decimal="0",rel_tol?:decimal="0"},json?:{value:JSON}}`，不接受显式空期望。dry run 校验相同且 inserted_count=0。P4 沿用 Agent 样本顶层 `{task,fixture_key}`、`{completion_assertions,allowed_tool_paths}`，再在评测阶段按版本化 DSL 验证。
 
-成功响应 `{id: UUID, status: "queued", total_items: int}`。例如
+## P2 配置、预算与运行
 
-`POST /api/v1/runs`，请求头 `Idempotency-Key: model-regression-001`。
+| 路由 | 输入／校验 | 响应与权限 |
+| --- | --- | --- |
+| GET /model-credentials | Page，`enabled?:bool` | admin 200 `Page<{id,label,revision,created_at,revoked_at:datetime\|null}>`，仅元数据；创建轮换由 CLI |
+| GET /provider-endpoints | 无 | admin 200 `{items:{key,provider,display_name}[]}`，响应不含 URL |
+| GET /prompt-versions、POST /prompt-versions | GET Page、`prompt_key?:string`；POST `{prompt_key,content:string(1–20000)}` | operator 200 Page 或 201 `{id,prompt_key,revision,content,checksum,created_at}`；只新建 revision |
+| GET /evaluation-profiles、POST /evaluation-profiles | GET Page、`kind?,enabled?:bool`；POST `{profile_key,kind,rules:RuleConfig[],judge?:JudgeConfig}`；P2 仅规则，P3 可配置 Judge | GET viewer 200 Page，POST admin 201 `{id,profile_key,revision,kind,rules,judge?:JudgeConfig,template_label:string\|null,disabled_at:datetime\|null}` |
+| POST /evaluation-profiles/{profile_id}:disable | 无或 `{}` | admin 200 Profile，重复幂等 |
+| POST /runs | 下文 `RunCreate`，必填 `Idempotency-Key` | operator 202 `{id,status:queued}`；重放返回原响应，GET 取当前状态 |
+| GET /runs | Page，`status?:RunStatus,dataset_version_id?:UUID` | viewer 200 `Page<RunRow>` |
+| GET /runs/{run_id} | 无 | viewer 200 `RunDetail`，按权限隐藏敏感列 |
+| POST /runs/{run_id}:cancel | 无或 `{}` | operator 202 `{id,status:cancel_requested}`；已取消 200 `{id,status:cancelled}`；其它终态 409 |
+| GET /runs/{run_id}/items | Page，`target_id?:UUID,status?:ItemStatus,error_code?:string` | viewer 200 `Page<ItemRow>`，仅摘要 |
+| GET /runs/{run_id}/items/{item_id} | 无 | operator 200 ItemDetail；跨 Run 或空间 404 |
+| GET /runs/{run_id}/comparison | Page；`target_ids:UUID[]` 重复 Query 键，2–5 个互异；`status?:ItemStatus` | viewer 200 `Page<{case_key,repeat_no,cells:(ItemRow\|null)[]}>`，按 target_ids 顺序对齐；缺失为 null |
+| GET /runs/{run_id}/manifest | Accept: application/json | viewer 200 `{schema_version:int,sha256,manifest:object}`，无秘密 |
+| GET /runs/{run_id}/events | Accept: text/event-stream，`Last-Event-ID?:int≥0` | viewer 200 SSE；返回进度快照；无资源 404，编号非法 422 |
+| GET /overview | `days:7\|30\|90=7`，按 UTC 日窗口 | viewer 200 `{as_of,stale,provisional,run_counts,quality,timeline:[{day,run_counts,item_counts,quality,usage}],recent_runs:RunRow[]}`，最近最多 5 项 |
+
+`RuleConfig={name,weight?:decimal="1",required?:bool=true,hard_gate?:bool=false,normalize_nfkc?:bool=true,strip_whitespace?:bool=true,casefold?:bool=true,allow_extra_fields?:bool=false}`。规则名沿用 exact_match/numeric_comparison/json_comparison；规则列表非空，权重有限且 >0，同名拒绝，门禁必需。`JudgeConfig={model_config_id,prompt_version_id,rubric:[{name,description,weight:decimal,required:bool}],rule_weight:decimal,judge_weight:decimal,pass_raw?:int=3}`。Rubric 名称唯一、至少一个必需维度、权重为正，pass_raw 范围 0–4，用于 Judge 的二分类信任评估。评分口径与验证见 [AI 评测](07-evaluation-design.md#judge-trust-center-p3)。
 
 ```json
 {
-  "dataset_version_id": "11111111-1111-4111-8111-111111111111",
-  "model_config_ids": ["22222222-2222-4222-8222-222222222222"],
-  "evaluation_profile_id": "33333333-3333-4333-8333-333333333333",
-  "repeat_count": 1
+  "dataset_version_id": "<uuid>",
+  "targets": [{"model_config_id": "<uuid>", "prompt_version_id": null}],
+  "evaluation_profile_id": "<uuid>",
+  "repeat_count": 1,
+  "budget": {"tokens": 30000, "cost": "1.00", "currency": "USD", "max_calls": 100},
+  "concurrency": 2
 }
 ```
 
-```http
-HTTP/1.1 202 Accepted
-Location: /api/v1/runs/44444444-4444-4444-8444-444444444444
-Content-Type: application/json
+`RunBudget={tokens?:int,cost?:decimal,currency?:string,max_calls?:int}`，省略字段由工作空间上限补齐。`RunStatus=queued|running|cancel_requested|succeeded|partial_failed|failed|cancelled`，`ItemStatus=queued|running|retry_wait|succeeded|failed|cancelled`。
 
-{"id":"44444444-4444-4444-8444-444444444444","status":"queued","total_items":50}
-```
+`RunCreate` 还支持 `baseline_run_id?:UUID`、P3 `statistics?:{confidence:"0.95",resamples:int=2000,seed:int=0}`（resamples 1,000–10,000，seed uint32）、P4 `agent_contract_version_id?:UUID`。targets 长度 1–5，配置 ID 互异，prompt_version_id 可缺省或 null；repeat_count 1–3 默认 1；concurrency 1–8 默认 2 并有效受限。budget 可省略或指定子字段，只能降低工作空间上限，金额 >0、最多八位小数，Token、调用次数为正，币种须与候选和 Judge 价格一致。Fake 独立展示，无真实费用。数据版本须已发布、未归档且与配置 kind 相容。全目标×样本×重复最多 1,000。Quick 用同一请求形态，最多一个目标、一次重复。
 
-候选列表 1–5 个、重复次数 1–3，配置种类须匹配。总执行项数上限见 PRD。可选 `baseline_run_id` 指定已终止基线，对比资格由评测口径决定。幂等键按调用主体隔离，建议使用单次业务意图生成的随机 UUID，长度 1–128 字符。服务端对解析并规范化后的请求（含缺省值）哈希，候选顺序保留。同键同摘要重放返回原 202 和 Location，即便运行已进入终态。权限必须重新校验，已接受请求的配额和配置可用性不重新校验。同键异摘要返回 409。事务失败时可重试原键。并发竞争使用唯一键和短事务解决，并读取胜出事务的摘要与运行标识。运行详情以 GET 返回最新状态。
+`Idempotency-Key` 1–128 个 ASCII 字母、数字、点、下划线、冒号或连字符。按 workspace、用户和键唯一；保留候选顺序及默认值的规范化摘要。同键同请求返回原 202 与 Location，须重验权限，已受理请求的配置可用性与预算不重验；异体 409 `IDEMPOTENCY_CONFLICT`。网络超时和 5xx 用原键重试，编辑后用新键。状态及取消见 [系统架构](03-architecture.md#执行与事实源)。
 
-## 运行结果与对比
+- `RunRow={id,status,dataset_version_id,evaluation_profile_id,total_items,created_at,finished_at:datetime|null}`。`RunDetail` 追加 `{counts,targets:TargetRow[],effective_budget:RunBudget,effective_concurrency:int,as_of,provisional,progress_seq:int,blocking_reason:string|null,agent_contract_version_id?:UUID|null（P4）}`；TargetRow 含 `target_id,model_config_id,prompt_version_id,counts,metrics`。counts 固定 `queued,running,retry_wait,succeeded,failed,cancelled` 六项，总计等于 total_items。常规列表和 Overview 默认只含评测用途，不含校准 Run。
+- `ItemRow={id,target_id,case_key,ordinal,repeat_no,status,final_score:decimal|null,error_code:string|null,evidence_count:int,rule_names:string[]}`。ItemDetail 追加 `{input:JSON,expectation:JSON,output:JSON|null,rule_score:decimal|null,judge_score:decimal|null（P3）,weight_coverage:decimal|null,evidence:object[],attempts:[{id,attempt_no,status,stage,error_code,started_at,ended_at}],usage,latency_ms:int|null}`，按数据权限脱敏。
+- Overview 的 `quality={mean_score:decimal|null,scored_count:int,eligible_count:int}`，候选/Judge 费用分列币种。`metrics` 的比例为 `{value:decimal|null,numerator:int,denominator:int}`，分位数为 `{value:int|null,sample_count:int,eligible_count:int}`。`usage` 按 stage/currency 聚合，含 `input_tokens,output_tokens,total_tokens:integer|null,cost:decimal|null,known_count,eligible_count,reserved_cost,unknown_count`，跨币种分列。空值不填零。
+- SSE `event: progress`、`id: progress_seq`、`data: {run_id,status,total_items,counts,as_of}`，初次返回快照，重连只发送超出游标的最新快照。终态发送最后快照后结束。服务端 15 秒心跳；401/403/404 终止重连。指标与证据用 GET，流只承载运行进度。
 
-RunStatus 为 queued、running、cancel_requested、succeeded、partial_failed、failed、cancelled。ItemStatus 为 queued、running、retry_wait、succeeded、failed、cancelled。取消响应 `{id: UUID, status: RunStatus}`。父子不匹配返回 404。列表和详情都携带 `id, dataset_version_id, evaluation_profile_id, status, total_items, created_at`，时间字段为 UTC；详情可加 `started_at, finished_at`（可空）。`counts` 每个 ItemStatus 的值为非负整数。
+## P3 Judge、回归与发布
 
-详情返回 `status`、`total_items`、`counts`（六项执行状态计数之和等于总数）、`targets`。每个 target 返回 `target_id`、`model_config_id`、`counts`、`metrics`。指标采用 `{value,numerator,denominator}` 表示比例，分位数及用量采用 `{value,sample_count,eligible_count}`，并返回覆盖率或由字段推导。进行中的统计标记 `provisional: true`。
+| 路由 | 输入／校验 | 响应与权限 |
+| --- | --- | --- |
+| GET /judge-calibrations、GET /judge-calibrations/{id} | 列表 Page、`profile_id?:UUID,status?:CalibrationStatus` | viewer 200 Page/Calibration，显示摘要与信任状态 |
+| POST /judge-calibrations | `{source_run_id,source_target_id,evaluation_profile_id,cases:[{item_id,split:tune\|holdout}],thresholds:{min_holdout:int,min_agreement:decimal}}`；同源且冻结前去重 | admin 201 Calibration (draft) |
+| GET /judge-calibrations/{id}/cases | Page，`split?:tune\|holdout` | operator 200 `Page<{id,source_run_item_id,split,labels_count,locked_labels:object\|null,judge_evidence:object\|null}>`；独立标注提交前隐藏他人标签 |
+| POST /judge-calibrations/{id}/labels | `{case_id,label_kind?:annotation\|adjudication="annotation",decision:accept\|reject,dimensions:object,reason:string(1–1000)}`，草稿，维度严格校验 | operator 201 `{id,case_id,actor_id,created_at}`；仅 admin 可提交 adjudication，重复标注或冻结后 409 |
+| POST /judge-calibrations/{id}:start | `{budget?:RunBudget}`；金标冻结，仅重跑 Judge | admin 202 `{id,status:queued,execution_run_id}`；重复返回原启动项，缺金标 422 |
+| GET /release-gate-policies、POST /release-gate-policies | GET Page、`enabled?:bool`；POST `{policy_key,config:GatePolicy}` | viewer 200 Page，admin 201 `{id,policy_key,revision,config,disabled_at,created_at}` |
+| POST /release-gate-policies/{policy_id}:disable | 无或 `{}` | admin 200 Policy，重复幂等 |
+| GET /regression-reports、GET /regression-reports/{id} | 列表 Page，`status?,verdict?,candidate_run_id?` | viewer 200 Page/Report；`reports:read` Token 仅 GET 详情的决策字段 |
+| POST /regression-reports | `{baseline_run_id,baseline_target_id,candidate_run_id,candidate_target_id,policy_id}`；均是终态且目标属于对应 Run | operator 202 `{id,status:queued}` 与 Location；同目标对及 policy_id 回原报告，正在运行 409 |
+| GET /regression-reports/{id}/pairs | Page，`verdict_change?:regression\|improvement\|unchanged\|missing` | viewer 200 `Page<{case_key,repeat_no,baseline_item_id:UUID\|null,candidate_item_id:UUID\|null,score_delta:decimal\|null,verdict_change,reason_code}>`，敏感内容经详情授权 |
+| POST /regression-reports/{id}/reviews | `{decision:approved\|rejected,reason:string(1–1000)}`；报告 ready，独立审批与政策一致 | admin 201 `{id,actor_id,decision,created_at,effective_decision}`，不重写机器结论 |
+| POST /runs/{run_id}/items/{item_id}:promote | `{dataset_version_id,case:{case_key,input,expectation,tags?}}`，已脱敏编辑、目标为同类草稿 | operator 201 `{promotion_id,dataset_item_id,dataset_version_id}`，同源同草稿重放 200，已发布或异体 409 |
+| POST /workspace-api-tokens、DELETE /workspace-api-tokens/{id} | 创建 `{name:string(1–64),expires_in_days:int(1–30)}` | admin 201 `{id,token,scope:"reports:read",expires_at}`（仅创建时显示），撤销 204 |
 
-样本列表字段见下节，分值为 0–1 数值或 null。样本详情扩展 `input_summary: object, candidate: object|null, result: object|null, attempts: object[]`。result 为终态评分时含 `outcome: ItemStatus, final_score, rule_score, judge_score, task_completed: bool|null, error_code: string|null, evidence: object`。尝试摘要含 `attempt_no: int, stage: string, outcome: string|null, started_at: datetime, ended_at: datetime|null`。M3 增加 `usage_by_stage`，按 candidate/judge 及重试展示覆盖率、费用和错误，费用为 decimal string 或 null。
+`Calibration={id,status:draft|queued|running|ready|error,trust_status:trusted|untrusted|insufficient_evidence|null,evaluation_profile_id,execution_run_id:UUID|null,gold_hash:string|null,metrics:object|null,created_at}`。`Report={id,status:queued|running|ready|error,verdict:passed|failed|insufficient_evidence|null,effective_decision:allowed|blocked|review_required,policy_id,baseline_run_id,baseline_target_id,candidate_run_id,candidate_target_id,metrics:GateMetrics|null,reason_codes:string[],review:ReviewSummary|null,created_at}`。`GateMetrics={paired_count:int,eligible_count:int,pair_coverage:decimal|null,quality_delta:decimal|null,p95_latency_ratio:decimal|null,critical_regressions:int,confidence_interval:{low:decimal,high:decimal}|null,judge_calibration_id:UUID|null}`；`ReviewSummary={id,actor_id,decision,reason,created_at}`；CI 详情仅 `{id,status,verdict,effective_decision,policy_id,reason_codes}`。报告证据按样本配对与 policy_id 持久化；证据不足不返回资源不存在。`GatePolicy={min_pair_coverage:decimal,min_pairs:int,min_quality_delta:decimal,max_p95_latency_ratio:decimal,critical_tags:string[],require_independent_review:bool,require_trusted_judge:bool}`。范围见 [发布门禁设计](07-evaluation-design.md#evidence-based-release-gate-p3)。
 
-对比接口限定同一 Run，Query `target_ids` 为重复出现的 2–5 个唯一 UUID（保留顺序并参与游标签名），再接受 `limit/cursor`。返回 `Page<ComparisonRow>`，每行含 `case_key: string, repeat_no: int, values: ComparisonCell[]`。Cell 含 `target_id: UUID, item_id: UUID, status: ItemStatus, final_score: number|null, latency_ms: int|null, total_tokens: int|null, error_code: string|null`。按 `case_key,repeat_no` 升序，活跃运行允许返回部分结果。明细链接使用 `item_id`。基线跨 Run 比较走 M6 报告。
+校准来源须为已终止 Run 的同一目标，1–1,000 个互异且有候选工件的样本（同案例仅采用 repeat_no=1）。标注的 dimensions 键来自冻结 Rubric，值为 0–4 整数。校准阈值 min_holdout 范围 1–1,000、min_agreement 范围 [0,1]，指标含有效 holdout 数、同意率、混淆计数与分组覆盖。
 
-P1 生成报告请求 `{target_id: UUID, baseline_run_id: UUID, baseline_target_id: UUID, policy_revision: string}`，字段均必填，无默认值。策略版本未登记返回 422 `POLICY_VERSION_UNKNOWN`。两个 Run 必须终态，否则 409 `RUN_NOT_TERMINAL`。生成同步、沿用执行项限额，以候选、基线和策略版本唯一约束，重复生成返回 200。响应含 `id: UUID, run_id: UUID, target_id: UUID, baseline_run_id: UUID, baseline_target_id: UUID, policy_revision: string, status: ReportStatus, reason_code: string|null, metrics: object, evidence_item_ids: UUID[], created_at: datetime`。ReportStatus 为 passed、failed、insufficient_evidence。覆盖不足、数据版本或评分口径不兼容时返回 insufficient_evidence 和原因。查询返回同一 Schema。
+GatePolicy 的 min_pair_coverage 范围 [0,1]、min_pairs 1–1,000、min_quality_delta 范围 [−1,1]、max_p95_latency_ratio >0。critical_tags 最多 20 个，各 1–64 字符，去重后按精确标签匹配。
 
-## 管理台对接
+## P4 Agent
 
-- 评测提交成功后使用响应的 `Location` 打开运行详情。提交结果未知并重试时复用同一个 `Idempotency-Key`，仅在用户发起新的运行时生成新键。
-- 运行详情对 `queued`、`running` 和 `cancel_requested` 轮询，等待上一次请求结束后再发起下一次。进入终态或离开页面时停止自动轮询。遇到 429 按 `Retry-After` 退避，遇到暂时性错误保留上次结果并提示更新时间。
-- 样本列表返回 `item_id, target_id, case_key, repeat_no, status, final_score, error_code`，支持按候选、状态和错误类别过滤。对比视图按 `case_key` 和 `repeat_no` 对齐同一数据版本中的各候选，从详情加载候选输出和评分证据，分别显示低分、执行失败和缺失用量。角色受限时展示服务端允许返回的摘要。
+| 路由 | 输入／校验 | 响应与权限 |
+| --- | --- | --- |
+| GET /agent-contracts、POST /agent-contracts | GET Page、`enabled?:bool`；POST `{contract_key,graph_ref,tool_registry_version,config:AgentContractSpec}`；只收注册引用 | viewer 200 Page，admin 201 `{id,contract_key,revision,checksum,config,created_at,disabled_at}` |
+| POST /agent-contracts/{id}:disable | 无或 `{}` | admin 200 Contract，保留历史 |
+| GET /runs/{run_id}/items/{item_id}/trace | Page，`attempt_no?:int≥1`，默认有效候选工件尝试 | operator 200 `Page<{ordinal,tool_name,args_summary,output_summary:object\|null,status,latency_ms,error_code}>` |
+| POST /runs（扩展） | `agent_contract_version_id` 在 Agent 模式必填，运行版本必须匹配 | 同 P2 202；Result 增加 `task_completed:bool\|null,contract_violations:string[]` |
 
-## 错误格式
+## 错误与状态验收
 
-```json
-{
-  "error": {
-    "code": "DATASET_IMPORT_INVALID",
-    "message": "导入校验失败",
-    "request_id": "req-123",
-    "details": [{"line": 2, "field": "case_key", "reason": "duplicate"}]
-  }
-}
-```
-
-| HTTP | 代表错误码 |
+| HTTP | 常见错误码／策略 |
 | --- | --- |
 | 400 | INVALID_CURSOR、INVALID_IDEMPOTENCY_KEY |
-| 401 | AUTH_REQUIRED、INVALID_TOKEN |
-| 403 | FORBIDDEN |
-| 404 | RESOURCE_NOT_FOUND |
-| 409 | IDEMPOTENCY_CONFLICT、VERSION_IMMUTABLE、RUN_TERMINAL、RUN_NOT_TERMINAL、CONFIG_DISABLED、DATASET_NAME_CONFLICT、DATASET_ARCHIVED |
-| 413 | PAYLOAD_TOO_LARGE |
-| 415 | UNSUPPORTED_MEDIA_TYPE |
-| 422 | CONFIG_KIND_MISMATCH、DATASET_IMPORT_INVALID、DATASET_VERSION_EMPTY、RUN_LIMIT_EXCEEDED、RUN_BUDGET_INVALID、ENDPOINT_NOT_ALLOWED、POLICY_VERSION_UNKNOWN、VALIDATION_ERROR |
-| 429 | RATE_LIMITED，附 Retry-After |
-| 503 | DATABASE_UNAVAILABLE、SERVICE_NOT_READY |
+| 401 / 403 / 404 | AUTH_REQUIRED、INVALID_CREDENTIALS、INVALID_TOKEN / FORBIDDEN、CSRF_INVALID / RESOURCE_NOT_FOUND |
+| 409 | DATASET_NAME_CONFLICT、DATASET_ARCHIVED、VERSION_IMMUTABLE、CONFIG_DISABLED、IDEMPOTENCY_CONFLICT、RUN_TERMINAL、RUN_NOT_TERMINAL、LAST_ADMIN、CALIBRATION_LOCKED、LABEL_CONFLICT、PROMOTION_CONFLICT |
+| 413 / 415 | PAYLOAD_TOO_LARGE / UNSUPPORTED_MEDIA_TYPE |
+| 422 | VALIDATION_ERROR、DATASET_IMPORT_INVALID、DATASET_VERSION_EMPTY、ENDPOINT_NOT_ALLOWED、CONFIG_KIND_MISMATCH、RUN_LIMIT_EXCEEDED、RUN_BUDGET_INVALID、INVALID_CALIBRATION_DATA |
+| 429 / 503 / 504 | RATE_LIMITED 带 Retry-After / SERVICE_NOT_READY、DATABASE_UNAVAILABLE / GATEWAY_TIMEOUT；带幂等键的请求可安全重试 |
 
-执行失败码在结果中返回，例如 `DISPATCH_EXHAUSTED`、`RUN_BUDGET_EXCEEDED`、`JUDGE_INVALID_OUTPUT`，已受理运行通过结果查询获取这些错误。
-
-OpenAPI 在应用阶段由 FastAPI 生成，契约测试检查状态码、响应结构和示例字段。
+Worker 的 PROVIDER_TIMEOUT、RUN_BUDGET_EXCEEDED 等是 Item 结果错误码，GET 仍返回 200。Report 的 `blocked` 默认涵盖未就绪、报错、机器失败、证据不足及人工拒绝。OpenAPI、错误示例、每个页面的实端依赖与 P1–P4 验收逐阶段交付。

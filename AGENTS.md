@@ -1,41 +1,34 @@
 # AGENTS.md
 
-## 项目与阶段
+## 产品与开工门槛
 
-本项目为内部 LLM 与 Agent 回归评测平台。当前设计基线 v0.2，M1 仅搭建 FastAPI、PostgreSQL 与 Fake/规则链路。M2 才启用 Celery/Redis 和正式运行 API。M3 接 Judge、真实供应商和用量，M4 接 LangGraph，M5 交付 Vue 3，M6 增加 P1 回归报告。开始前读 [任务清单](docs/10-implementation-tasks.md)、[阶段边界](docs/03-architecture.md) 和所改接口的契约。
+本项目是自托管 AI Evaluation & Release Assurance Platform，设计基线 v1.0。采用模块化单体，API 与 Worker 分进程。主要产品路径是用已发布数据集跑评测，查看失败证据，比较候选与基线，完成可审查的发布判断。P0 等待人工审查，P1 启动需明确授权。
 
-技术栈使用 Python 3.12、uv、FastAPI、Pydantic 2、SQLAlchemy 2、Alembic、PostgreSQL 17、Celery、Redis、LangGraph、Vue 3、TypeScript、Docker Compose、pytest、Ruff、GitHub Actions。依赖经 uv 锁定。
+每次先检查 Git、现有实现、[产品需求](docs/01-requirements.md)、[任务清单](docs/10-implementation-tasks.md)和所改范围的 [数据库](docs/04-database-design.md)、[API](docs/05-api-design.md)、[产品体验](docs/12-product-experience.md)与[测试计划](docs/06-test-plan.md)。保留用户已有修改，复用 M1-07 前的成果。按指定任务边界实施，禁止提前生成其他阶段的空模块。
 
-## 目录和职责
+## 栈与职责
 
-| 目录 | 职责 |
+| 位置 | 职责 |
 | --- | --- |
-| `backend/app/api/` | HTTP 路由、认证授权、协议校验和错误映射，调用领域服务 |
-| `backend/app/schemas/` | 请求、响应和边界的数据模型 |
-| `backend/app/domain/` | 业务流程、状态、事务边界 |
-| `backend/app/db/` 与 `alembic/` | ORM、仓储、Session 和迁移 |
-| `backend/app/adapters/` 与 `backend/app/evaluation/` | 模型 I/O 适配与纯评分模块 |
-| `tests/`、`scripts/`、`frontend/` | 测试、开发/运维入口和 M5 管理台 |
+| `backend/app/api/`、`schemas/` | FastAPI 路由、授权、协议与 Pydantic 2 输入输出 |
+| `backend/app/domain/`、`db/`、`alembic/` | 业务、状态、事务、同步 SQLAlchemy 2、PostgreSQL 17 与迁移 |
+| `backend/app/evaluation/`、`adapters/` | 纯评分与外部执行协议，分开校验候选、Judge 和 Agent |
+| `backend/app/worker/`（P2） | Celery 单执行项任务、Redis、重试与租约；复用领域服务 |
+| `frontend/`（P1） | Vue 3、TypeScript、Vite、Element Plus、Pinia、ECharts；同源 API |
+| `tests/`、`scripts/` | pytest、浏览器与部署验证，不使用 SQLite 替代 PostgreSQL |
 
-## 编码和数据规则
+Python 3.12 使用 uv 锁定依赖，Ruff 校验。公开函数完整注解，Python 用 snake_case、类用 PascalCase。Pydantic 外部对象拒绝额外字段。Router 委托领域服务，API 进程禁止长时间模型调用和用 BackgroundTasks 处理评测。使用 Request/工作单元级 Session，禁止全局 Session 和隐式提交，模型 I/O 在事务外。Alembic 管理结构，禁止启动时 create_all 和自动迁移。
 
-- 模块、函数、变量使用 snake_case，类使用 PascalCase，常量使用 UPPER_SNAKE_CASE。公开函数标注类型，保持函数短小和职责单一，提交前运行 Ruff。
-- Pydantic 校验全部外部输入和输出边界。请求、响应、ORM 分开建模，枚举和默认值与 API 一致，外部对象拒绝额外字段。禁止绕开校验写库。
-- Router 不承载业务和长时间模型 I/O。M1 在领域服务、测试或脚本验证 Fake。禁止用 FastAPI BackgroundTasks 冒充生产任务系统。
-- 使用请求或工作单元级 Session，禁止全局共享 Session。事务在应用服务或工作单元收口，模型 I/O 在事务外。运行与数据集锁序、租约时间遵循数据库文档。
-- 数据结构变动必须由 Alembic 管理。提交迁移前检查约束、索引及 upgrade 路径，降级或恢复只在隔离环境验证。禁止通过启动时 create_all 修改生产 schema。
+## 权限、安全与体验
 
-## API、错误、日志与安全
+- 认证、工作空间和角色都在服务端检查。资源、游标、缓存、SSE 订阅绑定工作空间，测试跨空间 ID 与撤权。写操作要满足 CSRF 约束。
+- 只接收已批准的端点引用，禁止前端传凭据。凭据通过主机受控入口写入、加密保存；禁止日志输出 Auth、密钥、连接串和完整模型载荷。错误保留 Request ID，返回安全码与受控位置。
+- Quick 默认只选择数据集、模型和模板，Advanced 展开高级项。新增视图先设计 loading/empty/error/权限，默认分页，内容按需加载。失败诊断用行内摘要及侧栏详情，支持导回原列表位置。
+- 保留状态机、工作空间隔离、评分技术失败与零分、用量未知、幂等、租约、预算和证据语义。改变已定契约、锁顺序、数据边界、存储和调度须先确认。
 
-- 业务路由固定 `/api/v1`，沿用契约中的状态码、分页和幂等规则。Pydantic 错误转为统一错误体及 Request ID，含可处理的业务错误码。
-- 捕获有明确处理策略的异常。区分低分、业务错误、可重试外部错误和基础设施失效。响应不包含栈追踪、内部路径、凭据或未脱敏载荷。
-- 结构化日志使用允许列表，并串联 Request ID、Run ID、Item ID 和 attempt_no。禁止打印 API Key、Authorization、连接串、完整敏感请求与模型输出。
-- 密钥从服务端配置注入。禁止接受任意 Endpoint 或从前端传密钥；真实调用遵循白名单、出站校验、超时和预算。权限必须在服务端验证。
+## 测试、Git 和 AI 流程
 
-## 测试、Git 和 AI 工作流
-
-1. 修改前检查 Git 状态、现有代码和相关文档，确认当前阶段、前置任务及文件范围。已有用户改动须保留。
-2. 每个会话只做一个小任务，按 Prompt 分步实现。每项功能都有对应测试，按需使用真实 PostgreSQL、Fake Provider 或故障夹具。
-3. 运行改动相关的 Ruff、pytest、迁移或构建检查，报告命令及实际通过、失败和未执行项。未测试的功能不得标为完成。
-4. 每个提交对应一个有验收的任务，消息描述行为，先审查 diff 和敏感文件。按用户授权提交或推送，禁止提交未经检查的改动。
-5. 变更既定存储或队列、执行语义、API 契约、状态机、锁顺序、评分和预算口径、外部数据边界、里程碑范围前，先提出依据并获得范围确认。禁止批量生成无当前用途的模块。
+1. 选一个 [Prompt](docs/11-vibe-coding-prompts.md)，确认依赖、允许文件、契约和验收。前后端同意 OpenAPI 后再并行，禁止把前端 Mock 当成联通证明。
+2. 每项功能附关键测试。跑 Ruff、pytest 与本任务适用的迁移、契约、UI 或部署命令，记录通过、失败和未运行原因。无实测数据时标记待验收。
+3. 检查完整 diff、范围和密钥，单任务一个提交，使用 `feat:`、`fix:`、`docs:` 等前缀。按授权推送，禁止 force push。需要人工审查时停在审查分支。
+4. 当前 P0 仅更新授权文档。后续启用 P1–P5 时遵守对应产品验收和停点。

@@ -1,232 +1,47 @@
-# 10 M1 实施任务
+# 10 P1–P5 实施任务
 
-状态 **设计基线 v0.2**。各任务均待开发。
-
-M1 的验收链为数据集 → 已发布样本 → Fake Model Provider → 确定性评分。正式运行 API 从 M2 开放。下列命令为任务交付后的验收入口，依赖 Docker 的命令使用隔离开发或测试数据库。集成用例在缺少测试库时应显式失败或由门禁报告未执行。
+**v1.0 计划 · 全部待实施。** P0 人工批准前仅可审阅文件。每个任务形成一个可审核提交，前置验收后才接入下游。实际范围以项目负责人当次授权为准，表中目录是后续建议边界。历史 M1-01 至 M1-07 已完成内容继续复用，见 [开发进度](09-development-progress.md)。
 
 ## 执行顺序
 
-```text
-M1-01 → M1-02 → M1-03 ┐
-            └─→ M1-04 ┴→ M1-05 → M1-06 ┐
-M1-01 ─────────→ M1-07 ────────────────┴→ M1-08 → M1-09
-```
+- P1 先冻结身份、工作空间 Header、现有兼容路径和错误模型。认证 API 与 Vue 壳可在示例通过契约检查后并行，真实联调先过授权和隔离测试，再验证部署。
+- P2 可并行开发配置、运行领域、读取契约和 UI。迁移串行合入，真实适配器与计费在运行骨架上接入，UI 用固定 OpenAPI 示例开发，最后由实端闭环阻断验收。
+- P3 先有 Judge 与评分证据，再做校准和门禁。Failure-to-Regression 独立实现。前后端复用冻结的状态、字段和样例。
+- P4 先通过契约与工具注册，再通过 Trace UI 和指标回归。P5 可并行筹备恢复和性能，正式上线依赖安全、恢复、容量和实际性能审查。
 
-M1-03 与 M1-04 可并行开展 API 和数据库工作，按 M1-03 先合入、M1-04 再接 readiness 的顺序收敛。M1-05 与 M1-06 共享 Router 注册和审计契约，顺序合入。M1-07 只维护纯评分器，可与基础设施和管理 API 并行。下游任务在前置任务验收后启动。对应提示见 [Vibe Coding Prompts](11-vibe-coding-prompts.md)。
+## 任务和完成条件
 
-## M1-01 工程初始化
+| 编号 | 交付 | 依赖与并行 | 实现内容 | 建议文件范围 | 验收和用例 |
+| --- | --- | --- | --- | --- | --- |
+| P1-01 | 工作空间迁移和资源隔离 | P0 人工批准 | 为既有五表迁移工作空间并新增身份表；对齐已有数据集和模型路由、事务及 cursor | alembic/versions/、backend/app/db/、backend/app/domain/、backend/app/api/、backend/app/schemas/、tests/integration/、tests/api/ | 从空库及 M1-07 快照升级，checksum、审计、引用一致；组合 FK 与跨空间路径测试通过（V1-12） |
+| P1-02 | 本地账号、会话和成员授权 | P1-01 | 实现 CLI 账号初始化、Argon2id、会话、Origin/CSRF、工作空间成员、限流及撤销；生产 fail closed | backend/app/core/、backend/app/api/、backend/app/domain/、backend/app/db/、backend/app/schemas/、scripts/、tests/、pyproject.toml、uv.lock | 两个账号分别验证登录、角色、会话撤销、跨空间、最后管理员与审计（V1-11） |
+| P1-03 | Vue 壳和数据集工作台 | P1-01、P1-02 的 OpenAPI 和样例先冻结；最终联调依赖 P1-02 | 创建 Vue 工作区、登录和导航；数据集列表／版本、dry run、导入、发布、归档，Settings 提供 Fake 配置及成员入口 | frontend/、tests/e2e/ | 浏览器完成登录、角色切换、导入发布与错误恢复；键盘和空态可继续（V1-13） |
+| P1-04 | Compose 交付和 CI | P1-02、P1-03；构建可与 UI 联调并行 | 构建前后端镜像，Caddy 同源，迁移 one-shot，增加真实 PostgreSQL 契约及浏览器流水线 | Dockerfile、docker-compose.yml、.env.example、Caddyfile、frontend/ 构建入口、.github/workflows/、scripts/、tests/ | 空环境一键启动，数据库重启确认命名卷、快照升级，CI 给出真实记录（V1-12、V1-14） |
+| P2-01 | 模型、凭据、Prompt 与评分 Profile | P1-04 | 实现受控 Endpoint、离线加密管理、价格版本、Prompt/规则 Profile、内置 Quick 模板，服务端校验和审计 | backend/app/core/、backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、scripts/、tests/、锁文件及部署密钥声明 | 管理员能创建真实模型配置引用，凭据无明文泄露；模板不可变，跨空间引用被拒（V1-22） |
+| P2-02 | 运行 API、Manifest 与可靠调度 | P2-01 的模型和 Profile 契约；集成依赖 P2-01 | 提交/列表/取消、Manifest 和批量持久化；用 Fake 验证 Outbox、lease、限次派发、Attempt、恢复与最终计数 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、docker-compose.yml、tests/ | 同键并发仅一 Run，Manifest 可重算，断连、重投、SIGKILL、过期及取消保持结果唯一（V1-21、V1-24） |
+| P2-03 | 真实模型执行和成本台账 | P2-01、P2-02 | 实现 OpenAI 兼容 HTTPX 适配器、严格出站许可、Provider 按 endpoint 限制、持久化预留与结算；Fake 保持可重复 | backend/app/adapters/、backend/app/core/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、tests/ | 用 stub 演练可重试和不可重试错误、费用竞态、超时未知；获批小样本完成真实调用（V1-22） |
+| P2-04 | 进度、投影和读取 API | P2-02；用量相关集成依赖 P2-03 | 从状态和用量生成 Summary/Overview、对比页、Item/Manifest 并实现 SSE 回查、授权和缓存降级 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、Caddyfile、tests/ | 契约、零值/未知、断线重连、撤权、游标及 1000 项读取可对账（V1-23、V1-24） |
+| P2-05 | Quick/Advanced 和结果诊断 UI | P2 API 契约及 fixture 冻结后可并行；集成依赖 P2-03、P2-04 | 完成 Wizard、Overview、Run Detail、并排对比及 Failure Inspector，处理幂等、SSE、遮罩和锚点恢复 | frontend/、tests/e2e/ | 浏览器启动评测自动进运行页，可用键盘完成行内→侧栏→原位置，区分低分、失败和不可用（V1-23、V1-24） |
+| P2-06 | 首轮正式 LLM 评测验收 | P2-01 至 P2-05 | 用已批准的真实模型和小样本走端到端；保存 Manifest、运行与成本复算证据，记录性能基础盘 | tests/e2e/、tests/integration/、scripts/、docs/09-development-progress.md | 真实调用与 Fake 分开记录；首次用户试验结果、浏览器、对比和成本可复核；失败如实标注（V1-22、V1-23、V1-24） |
+| P3-01 | 版本化 Rubric 与 Judge 执行 | P2-06 | 扩充 Profile、结构化 Judge 输出，阶段隔离、候选工件复用、用量、评分证据与候选注入防护 | backend/app/evaluation/、backend/app/adapters/、backend/app/domain/、backend/app/db/、backend/app/worker/、backend/app/api/、backend/app/schemas/、alembic/versions/、tests/ | 原始规则语义保留；注入、伪引用、可选维度及修复预算可验证（V1-31） |
+| P3-02 | Judge Trust Center | P3-01；界面与后端在契约冻结后并行 | 独立标注、裁决、冻结分区，将校准任务复用为 judge-only Run，产出 holdout 同意率和信任状态并展示 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/ | 同一候选批次金标可独立重算，冻结标签与版本能回链，缺证据或不可信清晰可见（V1-31、V1-33） |
+| P3-03 | 发布门禁、复核和 CI 读取 | P3-02 | 实现政策 revision、终态配对与统计、异步报告、人工复核、CI 最小令牌和报告页面 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/、scripts/ | 三态报告和 evidence 可独立核对，CI 只放行 allowed，审批审计和令牌撤销通过（V1-32、V1-33） |
+| P3-04 | 失败转回归 | P2-06；可与 P3-02/03 并行 | 在 Failure Inspector 添加脱敏并确认后提升为草稿的流程，保存原失败来源并防重复 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/ | 重复无重复行，冲突有明确提示，确认后可发布新版本，历史可查（V1-33） |
+| P4-01 | Agent Contract 与 Tool Registry | P3 通过 | 实现版本化 DSL、注册 LangGraph 图和只读工具、权限和最大步数，将可重复夹具接入 Worker | backend/app/agents/、backend/app/adapters/、backend/app/evaluation/、backend/app/domain/、backend/app/db/、backend/app/api/、backend/app/schemas/、backend/app/worker/、alembic/versions/、tests/、锁文件 | 已知路径、错参、顺序、禁用工具和缺证据可验，评分独立于图（V1-41） |
+| P4-02 | Agent Trace 与契约配置 UI | P4-01 API 冻结后可并行；验收依赖 P4-01 | 持久化有效 Attempt 的 Tool Call，前端 Advanced 契约选择、Trace 时间线及首差证据 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/ | 从 Agent Run 失败项按尝试查看脱敏轨迹，读权限、缺失和错误状态正确（V1-42） |
+| P4-03 | Agent 指标与报告衔接 | P4-01、P4-02 | 配对口径包含契约版本，从评测独立重算任务完成率、工具准确率和召回并接报告 | backend/app/evaluation/、backend/app/domain/、backend/app/schemas/、frontend/、tests/ | 工具指标、旧快照、不可比和零分母在报告与页面一致（V1-41、V1-42） |
+| P5-01 | HTTPS 部署、监控和告警 | P4 完成、域名和运维审批 | 部署经审查镜像，核验 Caddy TLS、SSE、监控、日志和只读探针；隔离 DB/Redis | Dockerfile、docker-compose.yml、Caddyfile、.github/workflows/、scripts/、运维配置、docs/08-deployment.md、tests/ | 预发完成完整真实流程，队列和 SLA 告警可验证，正式切换需审查（V1-51） |
+| P5-02 | 备份、恢复与安全演练 | P5-01 | 执行隔离恢复、凭据轮换和断连回滚；记录权限、RPO/RTO、对账、处理人与运行手册 | scripts/、tests/、.github/workflows/、docs/08-deployment.md、docs/09-development-progress.md | 恢复丢失 broker 的非终态工作和固定版本，产生脱敏可复查记录（V1-51） |
+| P5-03 | 性能基准和正式上线验收 | P5-01 可先压测；发布依赖 P5-02 | 构造约定的 100,000 项负载，复测 Web Vitals、API P95、SSE 和 Worker；留存实证与瓶颈 | scripts/、tests/e2e/、tests/integration/、docs/06-test-plan.md、docs/09-development-progress.md | 在 4 vCPU、8 GB 环境按所有预算测量，目标未达如实记录并阻断发布验收（V1-52） |
 
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 形成可锁定、可执行的 Python 3.12 项目骨架。 |
-| 前置依赖 | 无。 |
-| 文件范围 | `.python-version`、`pyproject.toml`、`uv.lock`、`backend/__init__.py`、`backend/app/__init__.py`、`tests/unit/test_environment.py`、`.gitignore` |
-| 验收条件 | 在 Python 3.12 上依赖可从锁文件安装，Ruff 可执行，pytest 能收集且通过环境测试。 |
-| 测试用例 | 环境版本为 3.12；应用包可导入；pytest 标记已注册。 |
-| 完成标准 | 提交 pyproject.toml 和 uv.lock，记录版本、命令和实际输出。 |
-| 常见风险 | 使用全局 Python 或手写锁文件会造成机器差异；预先创建空业务模块会模糊范围。 |
+## 每阶段用户验收
 
-1. 固定 Python 3.12 项目范围，配置 uv、Ruff、pytest 路径与 integration/live 标记。
-2. 锁定本阶段需要的 FastAPI、Pydantic 2、Pydantic Settings、Uvicorn、SQLAlchemy、psycopg、Alembic、pytest 和 HTTPX 测试依赖。
-3. 只创建实际承担导入或测试职责的骨架，写可检查 Python 版本和包导入的测试。
+| 阶段 | 可运行的退出演示 | 证据 |
+| --- | --- | --- |
+| P1 | 在本机同源登录、访问有权空间、导入并发布数据，重启后可读 | V1-11–14 与 CI 产物 |
+| P2 | 浏览器用真实模型创建异步评测、察看进度、对比并检查失败，导出清单 | V1-21–24 与获批真实调用样本 |
+| P3 | 对独立金标校准 Judge，比较基线并审查门禁，将失败证据提升为草稿 | V1-31–33 与可复算报告 |
+| P4 | 使用 Agent Contract 验证用例，从失败打开轨迹和契约差异 | V1-41–42 与复算指标 |
+| P5 | 在已批准 HTTPS 地址运行，并演示可警报、可回退和可验证恢复 | V1-51–52 与测量／演练记录 |
 
-```text
-uv sync --locked
-uv run --locked python --version
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_environment.py
-```
-
-本任务不写 Router、数据库、业务服务或 CI。
-
-## M1-02 配置与日志
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 建立环境配置、结构化日志、Request ID 和脱敏边界。 |
-| 前置依赖 | M1-01。 |
-| 文件范围 | `.env.example`、`backend/app/core/settings.py`、`backend/app/core/logging.py`、`backend/app/core/request_context.py`、`tests/unit/test_settings.py`、`tests/unit/test_logging.py` |
-| 验收条件 | 缺关键配置时错误可定位且不泄密；Request ID 同上下文一致并在请求结束后清除；生产环境拒绝开发身份。 |
-| 测试用例 | 环境优先级、无效值、本地身份隔离、日志脱敏和上下文隔离；为 T19/T28 提供底层覆盖。 |
-| 完成标准 | 配置模板仅含占位，测试使用临时配置，不依赖开发者机器。 |
-| 常见风险 | ContextVar 未 reset 会串请求；repr 与异常文本可能间接泄露 DSN 或凭据。 |
-
-1. 以 Pydantic Settings 解析环境、DB DSN、日志级别、游标签名密钥和本地开发身份配置。
-2. 采用白名单日志字段、JSON 输出与 ContextVar 传播 Request ID，校验外部 ID 格式和长度，非法时生成新 ID。
-3. 使用 SecretStr 或等效保护，并用测试验证设置和异常日志无秘密，不写原始 body。
-
-```text
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_settings.py tests/unit/test_logging.py
-```
-
-不引入远程日志 SDK，不将真实凭据写入样例。
-
-## M1-03 FastAPI 基础工程
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 提供可测试的应用工厂、路由、认证边界、健康探针和稳定错误结构。 |
-| 前置依赖 | M1-02。 |
-| 文件范围 | `backend/app/main.py`、`backend/app/api/router.py`、`backend/app/api/health.py`、`backend/app/api/errors.py`、`backend/app/api/security.py`、`backend/app/api/middleware.py`、`tests/api/test_health.py`、`tests/api/test_error_contract.py` |
-| 验收条件 | 探针、Swagger、角色依赖与错误结构符合 API 规范，校验错误响应不回显非法原值。 |
-| 测试用例 | T28 的 live、ready 成功/失败依赖、Request ID、错误结构和 OpenAPI。 |
-| 完成标准 | 接口契约测试通过，已标明 readiness 真实数据库接线依赖 M1-04。 |
-| 常见风险 | 处理器吞异常导致返回 200；把开发 bearer 误开到生产。 |
-
-1. 建立 app 工厂和 /api/v1 路由入口，启用 Swagger，注册结构化错误映射和 Request ID 中间件。
-2. 按 viewer/operator/admin 定义依赖接口，本地仅接受受控开发身份，测试使用依赖注入。
-3. 实现 live 和可注入的 ready 检查，真实 DB 检查在 M1-04 接线，未接线或检查失败返回 503。
-
-```text
-uv run --locked ruff check .
-uv run --locked pytest tests/api/test_health.py tests/api/test_error_contract.py
-```
-
-不注册 /api/v1/runs，不做模型请求，不使用 BackgroundTasks 执行评测。
-
-## M1-04 PostgreSQL 与迁移
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 交付真实 PostgreSQL 17、每工作单元独立 Session 及首批可回放迁移。 |
-| 前置依赖 | M1-02。若 M1-03 未合入，先完成数据库部分，接 readiness 后再验收。 |
-| 文件范围 | `docker-compose.yml`、`alembic.ini`、`alembic/env.py`、`alembic/script.py.mako`、`alembic/versions/0001_m1_core.py`、`backend/app/db/base.py`、`backend/app/db/session.py`、`backend/app/db/models.py`、`backend/app/main.py（仅 readiness 接线）`、`tests/integration/conftest.py`、`tests/integration/test_migrations.py` |
-| 验收条件 | 空库迁移可重复验证，期望约束生效，探针能识别 DB 断连和版本落后。 |
-| 测试用例 | T24；源及目标 schema、重复升级、已知约束违例和 readiness。 |
-| 完成标准 | 保存真实 PostgreSQL 迁移和测试证据；降级仅在隔离测试库运行。 |
-| 常见风险 | SQLite 掩盖 PostgreSQL 锁和 JSONB 行为；导入模型时偷偷 create_all 会绕开迁移。 |
-
-1. Compose 启动 PostgreSQL 17，开发仅绑定 loopback，检查数据库就绪。
-2. 定义 Engine、Session 工厂及 Base，迁移创建 M1 五张表并检查唯一键、外键和索引。
-3. 以 PostgreSQL 查询和当前 Alembic 版本验证 readiness，在临时数据库演练 upgrade/downgrade/upgrade。
-
-```text
-docker compose up -d --wait postgres
-uv run --locked alembic upgrade head
-uv run --locked pytest -m integration tests/integration/test_migrations.py
-```
-
-不添加 Redis、运行表或队列，不共享全局 SQLAlchemy Session。
-
-## M1-05 数据集和 JSONL
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 交付数据集、版本、JSONL 预览/导入、发布和归档。 |
-| 前置依赖 | M1-03、M1-04。 |
-| 文件范围 | `backend/app/api/router.py`、`backend/app/api/datasets.py`、`backend/app/schemas/datasets.py`、`backend/app/domain/datasets.py`、`backend/app/db/datasets.py`、`backend/app/db/audit.py`、`tests/api/test_datasets.py`、`tests/integration/test_dataset_versions.py` |
-| 验收条件 | 合法预览零写入，错误行返回 422，失败批次零残留，发布与并发导入一致，归档历史可查询。 |
-| 测试用例 | T02/T03，含 query/body 混淆、大小、并发、子资源归属、重复发布和不可变性。 |
-| 完成标准 | 核对 OpenAPI 与 JSONL 示例，保存 PostgreSQL 并发测试结果。 |
-| 常见风险 | 仅靠应用初次读校验会出现发布竞态；逐行提交会留下半批数据。 |
-
-1. 实现数据集和版本请求响应、排序及角色验证。
-2. 流式读取大小受限的 JSONL 并用 Pydantic 严格验证；追加前再次在锁内校验草稿状态及 case_key，事务整体失败时回滚。
-3. 发布按样本序列生成 checksum，原子冻结版本及写审计；重复发布返回原资源。归档停止后续写入与新运行。
-
-```text
-uv run --locked ruff check .
-uv run --locked pytest tests/api/test_datasets.py
-uv run --locked pytest -m integration tests/integration/test_dataset_versions.py
-```
-
-不使用临时接口，不创建可编辑已发布样本的路径。
-
-## M1-06 模型配置与 Fake Provider
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 提供管理配置、模型适配器协议与可复现的 Fake 提供方。 |
-| 前置依赖 | M1-05，复用路由注册与审计写入。 |
-| 文件范围 | `backend/app/api/router.py`、`backend/app/api/model_configs.py`、`backend/app/schemas/model_configs.py`、`backend/app/domain/model_configs.py`、`backend/app/db/model_configs.py`、`backend/app/adapters/base.py`、`backend/app/adapters/fake.py`、`tests/unit/test_fake_provider.py`、`tests/api/test_model_configs.py` |
-| 验收条件 | 配置被正确授权，秘密字段拒绝且不回显，禁用保留旧 revision，Fake 对相同输入稳定。 |
-| 测试用例 | T01/T19，覆盖危险参数、无权限、审计、明确超时与缺使用量。 |
-| 完成标准 | 适配器契约和日志输出检查通过，记录执行命令与结果。 |
-| 常见风险 | 测试把缺失 Token 当零；把 API 请求中的 URL 或秘密透传给适配器。 |
-
-1. 实现本地仅允许 kind=llm、注册的 fake 配置，按 config_key 创建 revision，首次禁用和生效审计同事务。
-2. 定义 ModelRequest/ModelResponse 与适配器错误类型，响应含 output、latency_ms、usage 或 null、结束原因。
-3. 根据夹具键和输入输出确定性结果，可注入超时和错误，避免外部请求和不稳定 sleep 测试。
-
-```text
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_fake_provider.py tests/api/test_model_configs.py
-```
-
-不接真实模型，不允许前端传秘密或任意 URL。
-
-## M1-07 确定性评分器
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 实现可独立调用的 Exact Match、Numeric Comparison、JSON Comparison 和 ScoreResult。 |
-| 前置依赖 | M1-01。可与 M1-02–M1-06 并行实施。 |
-| 文件范围 | `backend/app/evaluation/rules.py`、`backend/app/evaluation/types.py`、`tests/unit/test_scoring.py` |
-| 验收条件 | 三类评分与规则权重可预测，异常、零分及 null 可区分，无外部 I/O。 |
-| 测试用例 | T09，覆盖 Unicode、单位、边界、NaN/Infinity、bool 与数字、列表顺序和额外字段。 |
-| 完成标准 | 纯 Python 测试通过，资料中的规则示例可复算。 |
-| 常见风险 | Python 将 bool 视为 int，浮点计算造成边界误判；误将坏期望计入低分。 |
-
-1. 按配置执行 NFKC、strip/casefold、Decimal 容差和严格 JSON 类型比较。
-2. 实现权重与硬门禁和证据，明确候选错误格式的有效零分与坏期望导致的技术失败。
-3. 使用独立期望值测边界并验证 4 位小数舍入。
-
-```text
-uv run --locked ruff check .
-uv run --locked pytest tests/unit/test_scoring.py
-```
-
-不依赖 Router、数据库、Judge 或 LangGraph。
-
-## M1-08 基础集成验证
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 以真实 PostgreSQL 和本地 Fake 完成数据集到评分的可复现冒烟。 |
-| 前置依赖 | M1-05、M1-06、M1-07。 |
-| 文件范围 | `backend/app/domain/evaluate_sample.py`、`scripts/smoke_m1.py`、`Dockerfile`、`docker-compose.yml`、`tests/integration/test_m1_smoke.py` |
-| 验收条件 | Compose 能启动，脚本能读已发布样本、返回预期评测结果；注入失败时返回非零。 |
-| 测试用例 | T29 和 T24 冒烟复核；校验固定分值及错误出口。 |
-| 完成标准 | 报告命令、容器状态和脚本结果，保留测试证据。 |
-| 常见风险 | 将 M1 冒烟变成临时运行 HTTP 接口；测试写入真实业务库。 |
-
-1. 把已发布样本读取与 Fake/规则评分通过同步领域服务组合，配置/样本可追溯，评分输出为 JSON。
-2. 补 Compose 的 migrate 与 api，用一次性迁移和非 root 应用镜像；脚本以唯一名称使用真实 PostgreSQL 夹具。
-3. 接通数据库与 API 管理流程，执行领域冒烟并处理非零退出。
-
-```text
-docker compose config --quiet
-docker compose up -d --build
-uv run --locked pytest -m integration tests/integration/test_m1_smoke.py
-uv run --locked python -m scripts.smoke_m1
-```
-
-不加 Celery、Vue、Judge、LangGraph、生产配置和运行 API。
-
-## M1-09 CI 基础设施
-
-| 项 | 说明 |
-| --- | --- |
-| 任务目标 | 让 GitHub Actions 可重复执行 M1 静态、契约、真实 DB 和构建检查。 |
-| 前置依赖 | M1-08。 |
-| 文件范围 | `.github/workflows/ci.yml`、`README.md（仅追加已验证的 CI 说明）` |
-| 验收条件 | CI 能区分静态、测试、迁移及构建错误，所有 M1 门禁均有可复验记录。 |
-| 测试用例 | 跑 M1 用例 T01/T02/T03/T09/T19/T24/T28/T29；基线构建可重复。 |
-| 完成标准 | 记录提交 SHA、检查结果和工作流链接。CI 未运行或失败时保持该项待验收。 |
-| 常见风险 | pytest 跳过 DB 集成导致假通过；CIDB 凭据被当成生产配置；用过宽权限发布构建。 |
-
-1. 配置 Linux CI 的 Python 3.12、uv 锁定安装和 PostgreSQL 17 测试实例。
-2. 执行 Ruff、pytest unit/API、PostgreSQL integration 与应用镜像构建，保留失败日志或 JUnit。
-3. 使用最小权限，不注入付费密钥；先检查工作流和本地等价命令，再报告真实 Actions 状态。
-
-```text
-uv sync --locked
-uv run --locked ruff check .
-uv run --locked pytest -m "not integration and not live"
-uv run --locked pytest -m integration
-docker compose config --quiet
-docker compose build api
-```
-
-不扩大权限，不虚构远端 CI 结果，不引入发布或生产部署步骤。
+覆写一次性初始化脚本、盲加业务文件、只通过 Mock、用文档性判断替代验收均不能作为退出。命令和验收入口见 [测试计划](06-test-plan.md)、[部署](08-deployment.md)。每项任务的可复制指令见 [Vibe Coding Prompts](11-vibe-coding-prompts.md)。
