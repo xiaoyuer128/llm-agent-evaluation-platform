@@ -1,11 +1,14 @@
 """Process environment settings for the evaluation backend."""
 
+import re
 from functools import lru_cache
 from typing import Literal, Self
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import PostgresDsn, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsError as SettingsSourceError
 
 
 class SettingsError(RuntimeError):
@@ -32,6 +35,54 @@ class Settings(BaseSettings):
     dev_auth_subject_id: UUID | None = None
     dev_auth_workspace_id: UUID | None = None
     cursor_signing_key: SecretStr
+    auth_allowed_origins: tuple[str, ...] = ()
+    auth_rate_limit_key: SecretStr | None = None
+
+    @property
+    def session_auth_enabled(self) -> bool:
+        return bool(self.auth_allowed_origins) and self.auth_rate_limit_key is not None
+
+    @field_validator("auth_allowed_origins")
+    @classmethod
+    def validate_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in origins:
+            try:
+                url = urlsplit(origin)
+                valid = (
+                    url.scheme in {"http", "https"}
+                    and re.fullmatch(r"[a-z0-9.:[\]-]+", url.netloc) is not None
+                    and bool(url.hostname)
+                    and url.port not in {0, 443 if url.scheme == "https" else 80}
+                    and origin == f"{url.scheme}://{url.netloc}"
+                    and not url.netloc.endswith(":")
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("AUTH_ALLOWED_ORIGINS must contain exact HTTP(S) origins")
+        return origins
+
+    @model_validator(mode="after")
+    def validate_session_auth(self) -> Self:
+        if bool(self.auth_allowed_origins) != (self.auth_rate_limit_key is not None):
+            raise ValueError(
+                "AUTH_ALLOWED_ORIGINS and AUTH_RATE_LIMIT_KEY must be configured together"
+            )
+        if self.app_env in {"staging", "production"} and any(
+            not origin.startswith("https://") for origin in self.auth_allowed_origins
+        ):
+            raise ValueError("AUTH_ALLOWED_ORIGINS must use HTTPS in staging/production")
+        if self.auth_rate_limit_key is not None:
+            key = self.auth_rate_limit_key.get_secret_value()
+            if (
+                len(key.strip()) < 32
+                or key.startswith("REPLACE_WITH_")
+                or key == self.cursor_signing_key.get_secret_value()
+            ):
+                raise ValueError(
+                    "AUTH_RATE_LIMIT_KEY must be a dedicated secret of at least 32 characters"
+                )
+        return self
 
     @field_validator("app_env", "dev_auth_role", mode="before")
     @classmethod
@@ -83,4 +134,6 @@ def get_settings() -> Settings:
             f"{'.'.join(map(str, issue['loc'])).upper() or 'SETTINGS'}: {issue['msg']}"
             for issue in error.errors(include_input=False, include_context=False, include_url=False)
         ]
+    except SettingsSourceError:
+        problems = ["Check the format of environment settings, including AUTH_ALLOWED_ORIGINS JSON"]
     raise SettingsError("Invalid configuration\n" + "\n".join(problems))

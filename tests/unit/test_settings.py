@@ -10,6 +10,8 @@ from backend.app.core.settings import Settings, SettingsError, get_settings
 
 _ENV_KEYS = {
     "APP_ENV",
+    "AUTH_ALLOWED_ORIGINS",
+    "AUTH_RATE_LIMIT_KEY",
     "LOG_LEVEL",
     "DATABASE_URL",
     "DEV_AUTH_TOKEN",

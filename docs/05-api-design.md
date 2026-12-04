@@ -1,6 +1,6 @@
 # 05 API 接口契约
 
-**v1.0 设计 · 路由按 P1–P4 启用。** 当前实现仅健康检查、数据集与模型配置。现有路径保留，P1 开始要求生产会话和工作空间，详见 [开发进度](09-development-progress.md) 与 [页面映射](12-product-experience.md)。
+**v1.0 设计 · 路由按 P1–P4 启用。** 当前实现包含健康检查、账号 Session、Workspace 成员管理、数据集与 Fake 模型配置。正式资源访问使用 Session 和 Workspace 授权，详见 [开发进度](09-development-progress.md) 与 [页面映射](12-product-experience.md)。
 
 ## 通用协议
 
@@ -13,16 +13,25 @@
 
 | 路由 | 输入／校验 | 响应与权限 |
 | --- | --- | --- |
-| POST /auth/login | `{login_name: string(1–64), password:string(1–1024)}`；失败限流不区分账户 | 200 `{user_id,login_name,expires_at}`，设置两个 Cookie；401 `INVALID_CREDENTIALS`，429 |
+| POST /auth/login | `{login_name: string(1–64), password:string(1–1024)}`；失败限流不区分账户 | 200 `{user_id,login_name,expires_at}`，设置两个 Cookie。401 INVALID_CREDENTIALS、403 CSRF_INVALID、415 UNSUPPORTED_MEDIA_TYPE、429 RATE_LIMITED |
 | GET /auth/session | 无 | 已登录 200 `{user_id,login_name,expires_at}`；401；无需工作空间 |
 | POST /auth/logout | 空 Body，已登录且 CSRF 有效 | 204 撤销当前会话并清 Cookie；无需工作空间 |
 | GET /workspaces | Page，无工作空间头 | 已登录 200 `Page<{id,slug,name,role}>`，只返回有成员资格的空间 |
 | GET /workspace-members | Page，`role?:Role` | admin 200 `Page<{user_id,login_name,role,created_at}>` |
 | PUT /workspace-members/{user_id} | `{role:viewer\|operator\|admin}`，账户由主机管理入口预建 | admin 200 `{user_id,login_name,role,created_at}`，404 无用户，409 `LAST_ADMIN` |
 | DELETE /workspace-members/{user_id} | 无 | admin 204，409 `LAST_ADMIN`，404 无成员 |
+| POST /accounts/{user_id}:disable | 当前成员空间头、Origin、CSRF | 204 禁用目标并撤销全部 Session，403 跨空间授权不足，404 无当前空间成员关系，409 LAST_ADMIN |
+| POST /accounts/{user_id}:enable | 当前成员空间头、Origin、CSRF | 204 启用目标，403 跨空间授权不足，404 无当前空间成员关系 |
+| DELETE /accounts/{user_id}/sessions | 当前成员空间头、Origin、CSRF | 204 撤销全部 Session，403 跨空间授权不足，404 无当前空间成员关系 |
 | GET /health/live、GET /health/ready（根路径） | 无 | 探针 200 `{status:ok}` 或 `{status:ready}`；未就绪 503。保留当前根路径 |
 
-登录会话固定 12 小时（待安全验收），注销、禁用账号即时拒绝新请求。登录尝试初始采用 15 分钟窗口，每来源 30 次、每登录名 5 次上限，触发时 429 与 Retry-After，计数在密码检查前原子更新。工作空间撤权使原请求与游标访问失效；流在周期校验中关闭。
+登录会话固定 12 小时。客户端从 Cookie 接收 Session 和 CSRF，认证 JSON 不含这两个值。两枚 Cookie 均为 host-only、Path=/、SameSite=Lax，HTTPS 和 staging/production 加 Secure。会话接口带 Cache-Control: no-store。登录要求唯一 Exact Origin 和 application/json。正式 Session 的 POST、PUT、PATCH、DELETE 还要求唯一 X-CSRF-Token，匹配 CSRF Cookie 和数据库摘要。注销、禁用、撤销对随后的会话认证即时生效。
+
+登录限流每 UTC 15 分钟最多每来源 30 次、每规范化登录名 5 次。达到上限返回 RATE_LIMITED 和 Retry-After 秒数。来源取 ASGI 的连接端，直接启动使用 `--no-proxy-headers`。可信代理配置留给部署阶段。
+
+Viewer 可读业务数据，Operator 还可写数据集，Admin 还可管理模型配置和 Workspace 成员。跨空间的账号级操作要求在目标账号的全部当前成员空间具备有效 Admin 权限，使用当前成员空间作为入口。无成员账号的禁用、启用和全部 Session 撤销仅通过受控主机 CLI 执行。成员添加为已预建账号赋予当前空间角色。正式成员关系撤销后，原空间和游标不可访问。
+
+local/test 的开发 Bearer 使用显式配置的唯一 Workspace，只兼容数据集与模型配置路径。正式账号、Workspace 列表与成员接口使用 Session；在认证接口同时传入 Session 和 Bearer 返回 401 INVALID_TOKEN。staging/production 要求 HTTPS Origin 与专用限流密钥，认证未配置时 readiness 返回 503。
 
 ## P1 数据集与模型配置
 

@@ -188,7 +188,7 @@ def test_openapi_declares_model_routes_auth_and_public_schemas() -> None:
         (f"{_ROOT}/{{config_id}}:disable", "post", "200"),
     ):
         operation = paths[path][method]
-        assert operation["security"] == [{"BearerAuth": []}]
+        assert operation["security"] == [{"BearerAuth": []}, {"SessionCookie": []}]
         assert status in operation["responses"]
     schemas = spec["components"]["schemas"]
     assert not schemas["FakeParameters"]["additionalProperties"]

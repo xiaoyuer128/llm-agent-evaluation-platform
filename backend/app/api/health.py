@@ -31,8 +31,9 @@ def ready(
     check: Annotated[ReadinessCheck | None, Depends(get_readiness_check)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> dict[str, Literal["ready"]]:
-    # Production readiness stays closed until a production identity provider is wired.
-    if settings.app_env == "production" or check is None:
+    if check is None or (
+        settings.app_env in {"staging", "production"} and not settings.session_auth_enabled
+    ):
         raise HTTPException(status_code=503)
     try:
         is_ready = check()

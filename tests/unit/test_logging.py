@@ -23,6 +23,9 @@ def isolated_backend_logger() -> Iterator[logging.Logger]:
     handlers, level, propagate = backend.handlers[:], backend.level, backend.propagate
     for handler in handlers:
         backend.removeHandler(handler)
+    # Reset the state inherited from earlier ASGI lifespan tests before pytest
+    # attaches its capture handlers for the call phase.
+    backend.propagate = True
 
     try:
         yield logging.getLogger("backend.app")
@@ -244,3 +247,29 @@ def test_exception_details_and_logging_errors_omit_raw_values(
     assert first["error_type"] == "RuntimeError"
     assert first["message"] == "An exception occurred"
     assert second["message"] == "Log message could not be formatted"
+
+
+def test_session_cookie_csrf_and_rate_limit_key_are_redacted(
+    capsys: pytest.CaptureFixture[str], isolated_backend_logger: logging.Logger
+) -> None:
+    rate_key = "fixture-authentication-rate-key-for-test"
+    configure_logging(
+        settings=Settings(
+            app_env="test",
+            database_url="postgresql://app@127.0.0.1/example",
+            cursor_signing_key="cursor-fixture-key",
+            auth_allowed_origins=("https://eval.test",),
+            auth_rate_limit_key=rate_key,
+        )
+    )
+    isolated_backend_logger.warning(
+        "Cookie: eval_session=%s; eval_csrf=%s. X-CSRF-Token: %s. key %s",
+        "cookie-session-private",
+        "cookie-csrf-private",
+        "header-csrf-private",
+        rate_key,
+    )
+    output = json.loads(capsys.readouterr().out)["message"]
+    for value in ("cookie-session-private", "cookie-csrf-private", "header-csrf-private", rate_key):
+        assert value not in output
+    assert output.count("[REDACTED]") == 4
