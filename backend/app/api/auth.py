@@ -96,13 +96,16 @@ def login(
         raise HTTPException(status_code=503)
     check_origin(request, settings)
     key = settings.auth_rate_limit_key
+    request_id = get_request_id()
     assert key is not None
+    assert request_id is not None
     view, session_token, csrf_token = service.login(
         session,
         payload.login_name,
         payload.password.get_secret_value(),
         peer=request.client.host if request.client is not None else None,
         rate_key=key.get_secret_value(),
+        request_id=request_id,
     )
     for name, value, http_only in (
         (SESSION_COOKIE, session_token, True),

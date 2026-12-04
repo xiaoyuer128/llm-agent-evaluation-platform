@@ -23,6 +23,9 @@ def isolated_backend_logger() -> Iterator[logging.Logger]:
     handlers, level, propagate = backend.handlers[:], backend.level, backend.propagate
     for handler in handlers:
         backend.removeHandler(handler)
+    # Reset the state inherited from earlier ASGI lifespan tests before pytest
+    # attaches its capture handlers for the call phase.
+    backend.propagate = True
 
     try:
         yield logging.getLogger("backend.app")

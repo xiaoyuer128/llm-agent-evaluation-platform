@@ -47,6 +47,11 @@ _AUTH_ERRORS = {
 }
 
 
+_SECURITY_REJECTIONS = frozenset(
+    {"INVALID_CREDENTIALS", "INVALID_TOKEN", "CSRF_INVALID", "RATE_LIMITED"}
+)
+
+
 class AuthHTTPError(HTTPException):
     def __init__(self, code: str, *, retry_after: int | None = None) -> None:
         self.code = code
@@ -95,6 +100,9 @@ async def handle_http_exception(_request: Request, exc: HTTPException) -> JSONRe
     headers: dict[str, str] = {}
     if isinstance(exc, AuthHTTPError):
         code, message = exc.code, _AUTH_ERRORS[exc.code][1]
+        if code in _SECURITY_REJECTIONS:
+            # Rejected credentials and client-selected workspaces cannot identify an audit actor.
+            _logger.warning("Authentication request rejected (%s)", code)
         if exc.retry_after is not None and exc.code == "RATE_LIMITED":
             headers["Retry-After"] = str(exc.retry_after)
     if exc.status_code == 401:

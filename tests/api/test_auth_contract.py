@@ -89,3 +89,33 @@ def test_openapi_formal_auth_and_member_security(client: TestClient) -> None:
     assert operation["security"] == [{"SessionCookie": []}]
     assert any(p["name"] == "X-Workspace-ID" and p["required"] for p in operation["parameters"])
     assert "409" in operation["responses"]
+
+
+def test_security_rejection_logs_only_safe_code(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    response = client.post(
+        _LOGIN,
+        json=_PAYLOAD,
+        headers={"Origin": "https://untrusted.invalid", "X-Workspace-ID": str(UUID(int=23))},
+    )
+    assert response.status_code == 403
+    assert [record.getMessage() for record in caplog.records if record.name == "backend.app.api.errors"] == [
+        "Authentication request rejected (CSRF_INVALID)"
+    ]
+
+
+def test_production_login_fails_closed_without_database() -> None:
+    settings = Settings(
+        app_env="production",
+        database_url="postgresql+psycopg://app@127.0.0.1:1/auth_unavailable",
+        cursor_signing_key="cursor-signing-fixture",
+        auth_allowed_origins=(_ORIGIN,),
+        auth_rate_limit_key="only-used-for-auth-contract-test-data",
+    )
+    with TestClient(create_app(settings=settings, enable_database_readiness=True)) as client:
+        response = client.post(_LOGIN, json=_PAYLOAD, headers={"Origin": _ORIGIN})
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "SERVICE_NOT_READY"
+        assert not response.headers.get_list("Set-Cookie")
+        assert "auth_unavailable" not in response.text

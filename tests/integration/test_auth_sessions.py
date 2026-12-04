@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from uuid import UUID, uuid4
 
@@ -23,6 +23,7 @@ from backend.app.db.models import (
     WorkspaceMember,
 )
 from backend.app.db.workspaces import LEGACY_WORKSPACE_ID
+from backend.app.domain import auth
 from backend.app.domain.accounts import administer_account, provision_user
 from backend.app.domain.auth import AuthError
 from backend.app.main import create_app
@@ -190,6 +191,20 @@ def test_cookie_attributes_digests_logout_and_replay(accounts_db) -> None:
         assert all("Max-Age=0" in cookie for cookie in logged_out.headers.get_list("Set-Cookie"))
         _error(
             client.get(f"{_ROOT}/auth/session", headers={"Cookie": f"eval_session={token}"}),
+            401,
+            "INVALID_TOKEN",
+        )
+        _error(
+            client.post(
+                f"{_ROOT}/datasets",
+                json={"name": "Revoked session", "kind": "llm"},
+                headers=_scope(_A)
+                | {
+                    "Origin": _ORIGIN,
+                    "X-CSRF-Token": csrf,
+                    "Cookie": f"eval_session={token}; eval_csrf={csrf}",
+                },
+            ),
             401,
             "INVALID_TOKEN",
         )
@@ -607,3 +622,84 @@ def test_cli_lifecycle_uses_real_accounts_with_no_session_or_secret_output(
             "user.enabled",
             "user.sessions_revoked",
         }
+
+
+@pytest.mark.parametrize("login_name", ["alice", "unassigned"])
+def test_successful_login_audit_uses_server_scope_and_session_id(
+    accounts_db, login_name: str
+) -> None:
+    engine, alice, _, unassigned = accounts_db
+    actor_id = alice if login_name == "alice" else unassigned
+    with _client(engine) as client:
+        response = client.post(
+            f"{_ROOT}/auth/login",
+            headers={"Origin": _ORIGIN, "X-Workspace-ID": str(_B)},
+            json={"login_name": login_name, "password": _PASSWORD},
+        )
+        assert response.status_code == 200
+        token = client.cookies["eval_session"]
+        csrf = client.cookies["eval_csrf"]
+
+    with Session(engine) as session:
+        stored = session.scalars(select(UserSession).where(UserSession.user_id == actor_id)).one()
+        audit = session.scalars(
+            select(AuditEvent).where(AuditEvent.request_id == response.headers["X-Request-ID"])
+        ).one()
+        assert (audit.workspace_id, audit.actor_id, audit.actor_kind) == (_A, actor_id, "user")
+        assert (audit.action, audit.resource_type, audit.resource_id) == (
+            "session.created",
+            "user_session",
+            stored.id,
+        )
+        assert audit.event_metadata == {"source": "login"}
+        assert all(secret not in repr(audit.event_metadata) for secret in (token, csrf, _PASSWORD))
+
+
+def test_login_rolls_back_session_if_audit_fails(
+    accounts_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, user_id, _, _ = accounts_db
+
+    def reject_audit(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("Test audit failure")
+
+    monkeypatch.setattr(auth, "append_audit_event", reject_audit)
+    with _client(engine) as client:
+        response = _login(client, "alice")
+        assert response.status_code == 500
+        assert not response.headers.get_list("Set-Cookie")
+    with Session(engine) as session:
+        assert session.scalar(select(UserSession.id).where(UserSession.user_id == user_id)) is None
+        assert (
+            session.scalar(select(AuditEvent.id).where(AuditEvent.action == "session.created"))
+            is None
+        )
+
+
+def test_login_limit_resets_at_fifteen_minute_window(
+    accounts_db,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, _, _, _ = accounts_db
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(auth.repo, "database_time", lambda _: now)
+    with _client(engine) as client:
+        for _ in range(5):
+            _error(_login(client, "alice", "wrong password"), 401, "INVALID_CREDENTIALS")
+
+        now += timedelta(minutes=14, seconds=59)
+        limited = _login(client, "alice", "wrong password")
+        _error(limited, 429, "RATE_LIMITED")
+        assert limited.headers["Retry-After"] == "1"
+
+        now += timedelta(seconds=1)
+        _error(_login(client, "alice", "wrong password"), 401, "INVALID_CREDENTIALS")
+
+    with Session(engine) as session:
+        buckets = session.scalars(
+            select(AuthLoginBucket)
+            .where(AuthLoginBucket.scope == "login")
+            .order_by(AuthLoginBucket.window_started_at)
+        ).all()
+        assert [bucket.attempt_count for bucket in buckets] == [5, 1]
+        assert buckets[1].window_started_at == buckets[0].expires_at

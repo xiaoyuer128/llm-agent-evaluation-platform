@@ -66,7 +66,13 @@ def _check_login_limits(session: Session, peer: str | None, login_name: str, key
 
 
 def login(
-    session: Session, login_name: str, password: str, *, peer: str | None, rate_key: str
+    session: Session,
+    login_name: str,
+    password: str,
+    *,
+    peer: str | None,
+    rate_key: str,
+    request_id: str,
 ) -> tuple[SessionView, str, str]:
     _check_login_limits(session, peer, login_name, rate_key)
     with session.begin():
@@ -95,6 +101,19 @@ def login(
             expires_at=now + SESSION_LIFETIME,
         )
         session.add(row)
+        session.flush()
+        for workspace_id in _session_audit_workspaces(session, current.id):
+            append_audit_event(
+                session,
+                workspace_id=workspace_id,
+                actor_id=current.id,
+                actor_kind="user",
+                action="session.created",
+                resource_type="user_session",
+                resource_id=row.id,
+                request_id=request_id,
+                metadata={"source": "login"},
+            )
         view = SessionView(
             user_id=current.id, login_name=current.login_name, expires_at=row.expires_at
         )
@@ -121,26 +140,7 @@ def logout(session: Session, identity: SessionIdentity, *, request_id: str) -> N
         if not repo.session_is_active(session, identity.session_id, identity.user_id):
             raise AuthError("INVALID_TOKEN")
         repo.revoke_sessions(session, identity.user_id, session_id=identity.session_id)
-        workspaces = list(
-            session.scalars(
-                select(WorkspaceMember.workspace_id)
-                .where(WorkspaceMember.user_id == identity.user_id)
-                .order_by(WorkspaceMember.workspace_id)
-            )
-        )
-        if not workspaces:
-            # Retain the original audit destination for an orphan's logout.
-            # This lookup grants no privileges and is independent of authorization.
-            origin = session.scalar(
-                select(AuditEvent.workspace_id)
-                .where(
-                    AuditEvent.action == "user.created", AuditEvent.resource_id == identity.user_id
-                )
-                .order_by(AuditEvent.created_at, AuditEvent.id)
-                .limit(1)
-            )
-            workspaces = [origin] if origin is not None else []
-        for workspace_id in workspaces:
+        for workspace_id in _session_audit_workspaces(session, identity.user_id):
             append_audit_event(
                 session,
                 workspace_id=workspace_id,
@@ -152,3 +152,28 @@ def logout(session: Session, identity: SessionIdentity, *, request_id: str) -> N
                 request_id=request_id,
                 metadata={"source": "logout"},
             )
+
+
+def _session_audit_workspaces(session: Session, user_id: UUID) -> list[UUID]:
+    workspaces = list(
+        session.scalars(
+            select(WorkspaceMember.workspace_id)
+            .where(WorkspaceMember.user_id == user_id)
+            .order_by(WorkspaceMember.workspace_id)
+        )
+    )
+    if workspaces:
+        return workspaces
+
+    # Preserve the audit destination of a host-provisioned account without membership.
+    origin = session.scalar(
+        select(AuditEvent.workspace_id)
+        .where(
+            AuditEvent.action == "user.created",
+            AuditEvent.resource_type == "user",
+            AuditEvent.resource_id == user_id,
+        )
+        .order_by(AuditEvent.created_at, AuditEvent.id)
+        .limit(1)
+    )
+    return [origin] if origin is not None else []
