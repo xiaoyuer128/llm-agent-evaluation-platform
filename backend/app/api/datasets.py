@@ -14,13 +14,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from backend.app.api.errors import ErrorResponse
-from backend.app.api.security import (
-    Role,
-    get_app_settings,
-    require_operator,
-    require_viewer,
-)
-from backend.app.api.workspace import ScopedWorkspace
+from backend.app.api.security import get_app_settings
+from backend.app.api.workspace import OperatorWorkspace, ScopedWorkspace
 from backend.app.core.request_context import get_request_id
 from backend.app.core.settings import Settings
 from backend.app.db.session import get_db_session
@@ -128,8 +123,7 @@ async def empty_action_body(
 def create_dataset(
     payload: DatasetCreate,
     session: Database,
-    scope: ScopedWorkspace,
-    _role: Annotated[Role, Depends(require_operator)],
+    scope: OperatorWorkspace,
 ) -> DatasetSummary:
     return service.create_dataset(
         session, payload, workspace_id=scope.workspace_id, actor_id=scope.principal.subject_id
@@ -141,7 +135,6 @@ def list_datasets(
     session: Database,
     scope: ScopedWorkspace,
     settings: AppSettings,
-    _role: Annotated[Role, Depends(require_viewer)],
     kind: DatasetKind | None = None,
     archived: bool | None = None,
     limit: Limit = 50,
@@ -165,7 +158,6 @@ def list_versions(
     session: Database,
     scope: ScopedWorkspace,
     settings: AppSettings,
-    _role: Annotated[Role, Depends(require_viewer)],
     limit: Limit = 50,
     cursor: str | None = None,
 ) -> Page[VersionSummary]:
@@ -189,8 +181,7 @@ def list_versions(
 def create_version(
     dataset_id: UUID,
     session: Database,
-    scope: ScopedWorkspace,
-    _role: Annotated[Role, Depends(require_operator)],
+    scope: OperatorWorkspace,
 ) -> VersionSummary:
     return service.create_version(session, dataset_id, workspace_id=scope.workspace_id)
 
@@ -229,8 +220,7 @@ async def import_items(
     version_id: UUID,
     request: Request,
     session: Database,
-    scope: ScopedWorkspace,
-    _role: Annotated[Role, Depends(require_operator)],
+    scope: OperatorWorkspace,
     dry_run: Annotated[bool, Query()] = False,
 ) -> ImportSummary:
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -257,8 +247,7 @@ def publish_version(
     dataset_id: UUID,
     version_id: UUID,
     session: Database,
-    scope: ScopedWorkspace,
-    _role: Annotated[Role, Depends(require_operator)],
+    scope: OperatorWorkspace,
 ) -> VersionSummary:
     request_id = get_request_id()
     assert request_id is not None
@@ -268,6 +257,7 @@ def publish_version(
         version_id,
         workspace_id=scope.workspace_id,
         actor_id=scope.principal.subject_id,
+        actor_kind=scope.principal.actor_kind,
         request_id=request_id,
     )
 
@@ -279,7 +269,6 @@ def publish_version(
 def archive_dataset(
     dataset_id: UUID,
     session: Database,
-    scope: ScopedWorkspace,
-    _role: Annotated[Role, Depends(require_operator)],
+    scope: OperatorWorkspace,
 ) -> DatasetSummary:
     return service.archive_dataset(session, dataset_id, workspace_id=scope.workspace_id)

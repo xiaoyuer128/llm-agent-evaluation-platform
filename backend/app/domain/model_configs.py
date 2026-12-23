@@ -18,7 +18,7 @@ from backend.app.adapters.base import (
 )
 from backend.app.adapters.fake import FakeProvider
 from backend.app.db import model_configs as repository
-from backend.app.db.audit import append_audit_event
+from backend.app.db.audit import ActorKind, append_audit_event
 from backend.app.db.models import ModelConfig
 from backend.app.schemas.model_configs import (
     FakeParameters,
@@ -111,6 +111,7 @@ def create_model_config(
     *,
     workspace_id: UUID,
     actor_id: UUID,
+    actor_kind: ActorKind,
     request_id: str,
 ) -> ModelConfigSummary:
     if payload.provider_endpoint_ref != "fake":
@@ -124,6 +125,7 @@ def create_model_config(
             session,
             workspace_id=workspace_id,
             actor_id=actor_id,
+            actor_kind=actor_kind,
             action="model_config.created",
             resource_type="model_config",
             resource_id=config.id,
@@ -134,7 +136,13 @@ def create_model_config(
 
 
 def disable_model_config(
-    session: Session, config_id: UUID, *, workspace_id: UUID, actor_id: UUID, request_id: str
+    session: Session,
+    config_id: UUID,
+    *,
+    workspace_id: UUID,
+    actor_id: UUID,
+    actor_kind: ActorKind,
+    request_id: str,
 ) -> ModelConfigSummary:
     with session.begin():
         config = repository.get_for_update(session, workspace_id, config_id)
@@ -146,6 +154,7 @@ def disable_model_config(
                 session,
                 workspace_id=workspace_id,
                 actor_id=actor_id,
+                actor_kind=actor_kind,
                 action="model_config.disabled",
                 resource_type="model_config",
                 resource_id=config.id,

@@ -12,8 +12,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from backend.app.api.errors import ErrorInfo, ErrorResponse
-from backend.app.api.security import get_app_settings, require_admin
-from backend.app.api.workspace import ScopedWorkspace
+from backend.app.api.security import get_app_settings
+from backend.app.api.workspace import AdminWorkspace, ScopedWorkspace
 from backend.app.core.request_context import get_request_id
 from backend.app.core.settings import Settings
 from backend.app.db.session import get_db_session
@@ -66,6 +66,7 @@ model_config_router = APIRouter(
     route_class=ModelConfigRoute,
     responses={
         401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
@@ -109,11 +110,10 @@ def list_model_configs(
 @model_config_router.post(
     "",
     status_code=201,
-    dependencies=[Depends(require_admin)],
     responses={403: {"model": ErrorResponse}},
 )
 def create_model_config(
-    payload: ModelConfigCreate, session: Database, scope: ScopedWorkspace
+    payload: ModelConfigCreate, session: Database, scope: AdminWorkspace
 ) -> ModelConfigSummary:
     request_id = get_request_id()
     assert request_id is not None
@@ -122,17 +122,18 @@ def create_model_config(
         payload,
         workspace_id=scope.workspace_id,
         actor_id=scope.principal.subject_id,
+        actor_kind=scope.principal.actor_kind,
         request_id=request_id,
     )
 
 
 @model_config_router.post(
     "/{config_id}:disable",
-    dependencies=[Depends(require_admin), Depends(_empty_action_body)],
+    dependencies=[Depends(_empty_action_body)],
     responses={403: {"model": ErrorResponse}},
 )
 def disable_model_config(
-    config_id: UUID, session: Database, scope: ScopedWorkspace
+    config_id: UUID, session: Database, scope: AdminWorkspace
 ) -> ModelConfigSummary:
     request_id = get_request_id()
     assert request_id is not None
@@ -141,5 +142,6 @@ def disable_model_config(
         config_id,
         workspace_id=scope.workspace_id,
         actor_id=scope.principal.subject_id,
+        actor_kind=scope.principal.actor_kind,
         request_id=request_id,
     )

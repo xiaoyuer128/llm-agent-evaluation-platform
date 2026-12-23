@@ -207,6 +207,15 @@ def test_swagger_and_openapi_are_public(settings: Settings) -> None:
         "/api/v1/datasets/{dataset_id}:archive",
         "/api/v1/model-configs",
         "/api/v1/model-configs/{config_id}:disable",
+        "/api/v1/auth/login",
+        "/api/v1/auth/session",
+        "/api/v1/auth/logout",
+        "/api/v1/workspaces",
+        "/api/v1/workspace-members",
+        "/api/v1/workspace-members/{user_id}",
+        "/api/v1/accounts/{user_id}:disable",
+        "/api/v1/accounts/{user_id}:enable",
+        "/api/v1/accounts/{user_id}/sessions",
     }
     assert document["components"]["securitySchemes"]["BearerAuth"] == {
         "type": "http",
@@ -214,12 +223,25 @@ def test_swagger_and_openapi_are_public(settings: Settings) -> None:
     }
     assert "security" not in document
     assert "503" in document["paths"]["/health/ready"]["get"]["responses"]
+    workspace_free = {
+        "/api/v1/auth/login",
+        "/api/v1/auth/session",
+        "/api/v1/auth/logout",
+        "/api/v1/workspaces",
+    }
     for path, operations in document["paths"].items():
-        if path.startswith("/api/v1/"):
-            for operation in operations.values():
-                header = next(
-                    param for param in operation["parameters"] if param["name"] == "X-Workspace-ID"
-                )
-                assert header["in"] == "header" and header["required"]
-                assert header["schema"]["format"] == "uuid"
+        if not path.startswith("/api/v1/"):
+            continue
+        for operation in operations.values():
+            headers = [
+                param
+                for param in operation.get("parameters", [])
+                if param["name"] == "X-Workspace-ID"
+            ]
+            if path in workspace_free:
+                assert headers == []
+            else:
+                assert len(headers) == 1
+                assert headers[0]["in"] == "header" and headers[0]["required"]
+                assert headers[0]["schema"]["format"] == "uuid"
                 assert {"401", "404", "422", "503"} <= operation["responses"].keys()

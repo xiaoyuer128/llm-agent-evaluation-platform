@@ -5,6 +5,7 @@ description = "An automated evaluation platform for LLMs and agents."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.14,<2",
+    "argon2-cffi>=25.1,<26",
     "fastapi>=0.115,<1",
     # The binary wheel bundles libpq and avoids a system client or C toolchain.
     "psycopg[binary]>=3.2,<4",

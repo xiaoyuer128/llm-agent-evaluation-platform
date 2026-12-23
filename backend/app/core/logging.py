@@ -24,7 +24,7 @@ _CREDENTIAL = re.compile(
     r"""(?ix)
     (?P<label>\b(?:authorization|proxy[-_]authorization|database[-_]url|dsn|
     (?:x[-_])?api[-_ ]key|(?:dev[-_]auth[-_]|access[-_]|refresh[-_]|auth[-_])?token|
-    password|passwd|pwd|(?:cursor[-_])?signing[-_]key|client[-_]secret|secret)\b['"]?\s*[:=]\s*)
+    password|passwd|pwd|auth[-_]rate[-_]limit[-_]key|eval[-_](?:session|csrf)|x[-_]csrf[-_]token|(?:cursor[-_])?signing[-_]key|client[-_]secret|secret)\b['"]?\s*[:=]\s*)
     (?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[REDACTED\]|Basic[ \t]+[^\s,;}\]]+|[^\s,;}\]]+)
     """
 )
@@ -43,6 +43,8 @@ def _configured_secrets(settings: "Settings | None") -> tuple[str, ...]:
     secrets = {dsn, settings.cursor_signing_key.get_secret_value()}
     if settings.dev_auth_token is not None:
         secrets.add(settings.dev_auth_token.get_secret_value())
+    if settings.auth_rate_limit_key is not None:
+        secrets.add(settings.auth_rate_limit_key.get_secret_value())
     for host in PostgresDsn(dsn).hosts():
         if password := host["password"]:
             secrets.update((password, unquote(password)))

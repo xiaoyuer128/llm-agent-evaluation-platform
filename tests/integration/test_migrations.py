@@ -52,8 +52,16 @@ from tests.integration.conftest import MigrationRunner
 pytestmark = pytest.mark.integration
 
 _CORE_TABLES = {"datasets", "dataset_versions", "dataset_items", "model_configs", "audit_events"}
-_HEAD = "0002_p1_workspaces"
-_HEAD_TABLES = _CORE_TABLES | {"workspaces", "alembic_version"}
+_HEAD = "0003_p1_authentication"
+_HEAD_TABLES = _CORE_TABLES | {
+    "workspaces",
+    "alembic_version",
+    "users",
+    "user_sessions",
+    "auth_login_buckets",
+    "workspace_members",
+    "legacy_actor_mappings",
+}
 
 
 def test_migration_replays_and_matches_orm(
@@ -246,7 +254,10 @@ def test_upgrade_preserves_published_snapshot_and_audit_rows(
         migrate("head")
         after = snapshot()
         assert after == {
-            name: row | {"workspace_id": LEGACY_WORKSPACE_ID} for name, row in before.items()
+            name: row
+            | {"workspace_id": LEGACY_WORKSPACE_ID}
+            | ({"actor_kind": "legacy"} if name == "audit_events" else {})
+            for name, row in before.items()
         }
         with engine.begin() as connection:
             workspace = connection.execute(select(Workspace.id, Workspace.slug)).one()
@@ -420,6 +431,7 @@ def test_audit_events_are_append_only(
             events.insert().values(
                 workspace_id=LEGACY_WORKSPACE_ID,
                 actor_id=uuid4(),
+                actor_kind="dev_bearer",
                 action="dataset_version.published",
                 resource_type="dataset_version",
                 resource_id=uuid4(),

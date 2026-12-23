@@ -1,6 +1,6 @@
 # 04 数据库设计
 
-**v1.0 目标设计 · PostgreSQL 17。** 当前迁移 `0001_m1_core` 仅有 datasets、dataset_versions、dataset_items、model_configs、audit_events。下表其余表及新字段按阶段迁移。
+**v1.0 · PostgreSQL 17。** P1-01 迁移 0002_p1_workspaces 建立空间隔离。P1-02 迁移 0003_p1_authentication 增加账号、Session、成员、登录限流和历史 Actor 映射。P2–P4 表按所属阶段交付。
 
 ## 数据库 ER 图
 
@@ -12,11 +12,11 @@ erDiagram
         timestamp window_started_at PK
     }
     USERS ||--o{ USER_SESSIONS : authenticates
-    USERS ||--o{ DATASETS : creates
     USERS ||--o{ WORKSPACE_MEMBERS : joins
     WORKSPACES ||--o{ WORKSPACE_MEMBERS : authorizes
     WORKSPACES ||--o{ WORKSPACE_API_TOKENS : scopes
     WORKSPACES ||--o{ AUDIT_EVENTS : records
+    WORKSPACES ||--o{ LEGACY_ACTOR_MAPPINGS : attributes
     WORKSPACES ||--o{ DATASETS : owns
     DATASETS ||--o{ DATASET_VERSIONS : versions
     DATASET_VERSIONS ||--o{ DATASET_ITEMS : contains
@@ -58,7 +58,7 @@ erDiagram
 
 业务主键 UUID；UTC `timestamptz`；计数、延迟、Token 非负；金额 `numeric(18,8)`，评分 `numeric(5,4)`，币种 ISO 4217。默认 NOT NULL、外键 RESTRICT。JSONB 保存结构化工件，入口使用 Pydantic 校验，用户频繁过滤字段使用真实列。下文 `?` 表示可空。所有工作空间数据行共享 `workspace_id`，组合 FK `(workspace_id, parent_id)`、目标唯一键 `(workspace_id,id)` 强制隔离。平台级用户、会话无 workspace_id。查询必须按同一空间筛选，即使 UUID 全局唯一。
 
-P1 给既有五表新增 nullable workspace_id，创建经批准的导入空间并核对所有权，使用一个专用已禁用的历史 Actor 映射原开发 UUID，同时保留审计行原 UUID 于迁移审计映射；回填计数、checkums 和引用对账后，添加 NOT NULL、工作区唯一约束与外键。无法确认归属时中止迁移。在预发验证空库和现有快照 upgrade，保持 `0001_m1_core` 原样。生产不可逆迁移的恢复走已演练备份。现有 Fake 的 `credential_ref=NULL`，P2 增加 `credential_id`，旧列保留兼容，禁止写入新引用或秘密。
+P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验和及引用，增加 Workspace 范围的唯一约束和组合外键。P1-02 从审计 actor_id 与数据集 created_by 的并集，按 Workspace 和 UUID 生成历史映射。映射保存来源、迁移版本和映射时间，可追溯至原表。PostgreSQL 常量列默认值为存量审计提供 legacy 来源，添加后移除默认值。原始 UUID、时间和审计行保留，append-only trigger 持续启用。普通审计写入显式指定 user 或 dev_bearer。从空库、0001 和 0002 升级均有迁移测试。存在正式账号、限流记录或新来源审计时禁止降级，恢复采用备份或前向修复。现有 Fake 的 credential_ref=NULL，P2 增加 credential_id，旧列用于兼容。
 
 ## P1 身份与数据集
 
@@ -68,12 +68,17 @@ P1 给既有五表新增 nullable workspace_id，创建经批准的导入空间�
 | `user_sessions` | id, user_id, token_digest, csrf_digest, expires_at, revoked_at?, created_at；token_digest 唯一，按 (user_id,expires_at) 清理 |
 | `auth_login_buckets` | scope, key_digest, window_started_at, attempt_count, expires_at；组合 PK (scope,key_digest,window_started_at)，scope=origin/login，按 expires_at 清理；不存登录名或来源原值 |
 | `workspaces` | id, slug, name, created_at；slug 唯一 |
-| `workspace_members` | workspace_id, user_id, role, created_at；组合 PK，角色 viewer/operator/admin；最后一个有效 admin 禁止移除或降级 |
+| `workspace_members` | workspace_id, user_id, role, created_at；组合 PK，角色 viewer/operator/admin；最后一个有效 admin 禁止移除、降级或禁用 |
+| `legacy_actor_mappings` | workspace_id, original_actor_id, source, migration_revision, mapped_at。组合主键为 (workspace_id,original_actor_id)，无 User 外键 |
 | `datasets` | id, workspace_id, name, kind, description, created_by, created_at, archived_at?；替换为 UNIQUE(workspace_id,name)，kind=llm/agent，P1 公开创建 llm |
 | `dataset_versions` | id, workspace_id, dataset_id, version_no, status, checksum?, item_count, created_at, published_at?；UNIQUE(dataset_id,version_no)，draft/published，发布必填 checksum 和 published_at |
 | `dataset_items` | id, workspace_id, dataset_version_id, case_key, ordinal, input JSONB, expectation JSONB, tags text[], created_at；同版本 case_key 与 ordinal 各自唯一，ordinal 非负 |
 | `model_configs` | id, workspace_id, config_key, revision, kind, adapter_key, provider, model_name, provider_endpoint_ref, credential_ref?, credential_id?（P2）, parameters, created_at, disabled_at?；UNIQUE(workspace_id,config_key,revision)，P1 仅 Fake |
-| `audit_events` | id, workspace_id, actor_id, action, resource_type, resource_id, request_id, metadata, created_at；append-only，索引 (workspace_id,resource_type,resource_id,created_at,id) |
+| `audit_events` | id, workspace_id, actor_id, actor_kind（legacy/user/dev_bearer）, action, resource_type, resource_id, request_id, metadata, created_at；append-only，索引 (workspace_id,resource_type,resource_id,created_at,id) |
+
+身份变更按 User UUID 升序锁行，再按 Workspace UUID 升序锁行。成员变更锁定发起者与目标账号。跨空间账号变更锁定目标的全部当前成员空间和发起空间，在同一事务复核有效 Admin、最后管理员、账号变更、Session 撤销及审计。Workspace 首次初始化仅锁定目标空间，随后建立新 User 和 Admin 成员关系。历史审计支持来源追溯。动态授权以 User、Session 和当前成员关系为准。
+
+会话保存 32 字节 SHA-256 摘要，使用数据库时钟判定 12 小时绝对过期；用户禁用、管理员全量撤销和主动注销更新 revoked_at。登录限流使用 UTC 15 分钟固定窗口与 PostgreSQL UPSERT，上限由 CHECK 保护。HMAC 密钥与 Cursor 密钥分开配置。按 expires_at 索引清理过期记录，主机命令 `uv run --locked python -m scripts.accounts prune-login-buckets` 每次最多处理 1,000 条。
 
 导入、发布和归档按 dataset → version 加锁。发布后样本及引用不可变；归档保留历史并阻止新运行。checksum 延用已有 canonical UTF-8 JSON 规则，以 ordinal 排列的 case_key、ordinal、input、expectation、tags，键有序且无多余空白，数组顺序保留，SHA-256 十六进制。模型新 revision 按工作空间与 config_key 加事务 advisory lock，禁用保留历史，审计与首次变更同事务。
 

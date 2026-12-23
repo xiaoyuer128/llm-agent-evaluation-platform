@@ -465,7 +465,7 @@ def test_openapi_declares_seven_protected_operations_and_ndjson_examples(client_
     operation = schema["paths"][f"{_ROOT}/{{dataset_id}}/versions/{{version_id}}/items:import"][
         "post"
     ]
-    assert operation["security"] == [{"BearerAuth": []}]
+    assert operation["security"] == [{"BearerAuth": []}, {"SessionCookie": []}]
     assert next(p for p in operation["parameters"] if p["name"] == "dry_run")["in"] == "query"
     body = operation["requestBody"]["content"]
     assert set(body) == {"application/x-ndjson"}
