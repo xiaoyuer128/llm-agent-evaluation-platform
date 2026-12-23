@@ -2,7 +2,7 @@
 
 ## 产品与开工门槛
 
-本项目是自托管 AI Evaluation & Release Assurance Platform，设计基线 v1.0。采用模块化单体，API 与 Worker 分进程。主要产品路径是用已发布数据集跑评测，查看失败证据，比较候选与基线，完成可审查的发布判断。P0 等待人工审查，P1 启动需明确授权。
+本项目是自托管 AI Evaluation & Release Assurance Platform。v1.0 为既有基线，v1.1 路线提案待人工审查。采用模块化单体，API 与 Worker 分进程。优先打通一次真实 Quick 评测，再比较两次运行、核对关键退化、生成规则门禁报告、复核和回归重跑。任务编号用于追溯，执行顺序以 [任务依赖](docs/10-implementation-tasks.md) 为准。
 
 每次先检查 Git、现有实现、[产品需求](docs/01-requirements.md)、[任务清单](docs/10-implementation-tasks.md)和所改范围的 [数据库](docs/04-database-design.md)、[API](docs/05-api-design.md)、[产品体验](docs/12-product-experience.md)与[测试计划](docs/06-test-plan.md)。保留用户已有修改，复用 M1-07 前的成果。按指定任务边界实施，禁止提前生成其他阶段的空模块。
 
@@ -31,4 +31,5 @@ Python 3.12 使用 uv 锁定依赖，Ruff 校验。公开函数完整注解，Py
 1. 选一个 [Prompt](docs/11-vibe-coding-prompts.md)，确认依赖、允许文件、契约和验收。前后端同意 OpenAPI 后再并行，禁止把前端 Mock 当成联通证明。
 2. 每项功能附关键测试。跑 Ruff、pytest 与本任务适用的迁移、契约、UI 或部署命令，记录通过、失败和未运行原因。无实测数据时标记待验收。
 3. 检查完整 diff、范围和密钥，单任务一个提交，使用 `feat:`、`fix:`、`docs:` 等前缀。按授权推送，禁止 force push。需要人工审查时停在审查分支。
-4. 当前 P0 仅更新授权文档。后续启用 P1–P5 时遵守对应产品验收和停点。
+4. 路线审查、P1-02 合并、开发任务授权、外发与费用批准各自独立。核实上游已合并和验收证据后再开工。无明确供应商、数据、地区与预算授权时仅用 Fake/stub，真实调用标为待验收。默认 CI 不调用付费模型。
+5. 比较前固定两个 Run/Target、数据 checksum 与评分版本。关键案例单列，缺证据不得放行。CI 只读预期报告，必须同时满足 ready、passed、allowed。保留旧报告，新增回归样本须脱敏并发布新版本，双方在新版本上重跑。

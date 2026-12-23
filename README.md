@@ -2,26 +2,24 @@
 
 **AI Evaluation & Release Assurance Platform**。面向 LLM 和 Agent 应用研发团队的自托管评测、质量分析与发布决策平台。
 
-用固定版本的数据集和评分模板运行实验，在同一页面定位失败样本、查看证据、比较候选与基线，并按可审查的政策决定是否发布。产品遵循 **Simple by Default. Powerful When Needed.**
+团队更新模型或 Prompt 后，哪些原来正确的案例退化了？即使平均分上涨，关键业务是否仍满足发布条件？项目围绕这两个问题组织评测、回归和审批。
 
 ## 当前状态
 
-v1.0 是产品设计基线。已有 Python 工程、FastAPI、PostgreSQL 首次迁移、数据集管理和版本发布、模型配置、Fake Provider、确定性评分器。这些是截至 M1-07 的可复用成果。工作空间账号、Vue 管理台、真实模型、运行 API、Celery、Judge、Agent 和正式部署按 P1–P5 交付。当前没有线上演示地址，所有性能指标待实测。参见 [开发进度](docs/09-development-progress.md)。
+**v1.1 路线提案，等待人工审查。** 远端 main 在核对时为 `5406379`，已具备数据集版本管理、Fake 模型配置、确定性评分和 Workspace 隔离。[P1-02](https://github.com/xiaoyuer128/llm-agent-evaluation-platform/pull/4) 在 `98d839c` 实现本地账号、会话与成员授权，尚未合入上述 main。本分支文档基于该审查版本。Vue、真实模型调用、Run、异步调度、发布门禁和线上部署均待开发。没有线上演示或实测性能结论。详见 [进度与历史证据](docs/09-development-progress.md)。
 
 ## 核心流程
 
-选择数据集版本 → 选择模型与评分模板 → 确认并启动 → 自动进入运行结果 → 行内查看失败样本或打开详情 → 比较基线、复核门禁。Agent 团队还可以用行为契约验收工具调用和任务结果。
+| 交付顺序 | 用户能够验证什么 | 结束标志 |
+| --- | --- | --- |
+| 1 · 首次真实评测 | 在已配置空间发布 10 条合成售后工单，Quick 选一个真实模型和规则模板，确认预算后启动 | P2-06 用浏览器核对逐条评分、用量、延迟与 Manifest |
+| 2 · 找到退化 | 只改 Prompt 或模型，重跑同一版本，配对比较原本通过的关键样本 | P2-07 定位两次 Run 的差异和证据 |
+| 3 · 决定是否发布 | 对冻结基线执行规则门禁，复核、CI 读取决定，将失败案例脱敏加入新草稿 | P3-03a、P3-03b、P3-04 演练阻断、修复、双侧重跑与放行 |
+| 4 · 扩展和上线 | 补全管理页、Advanced、Overview、SSE、可信 Judge、Agent 终态与轨迹校验 | 按各自用例验收，P5 单独验证 HTTPS、恢复与性能 |
 
-| 阶段 | 面向用户的交付 |
-| --- | --- |
-| P0 | v1.0 设计、竞品研究、实施规范与验收契约，等待人工审查 |
-| P1 | 登录、工作空间、数据集页面和可启动的 Docker Compose 环境 |
-| P2 | Quick/Advanced LLM 评测、真实模型、异步进度、结果及样本对比 |
-| P3 | Judge Trust Center、失败转回归、发布门禁与人工复核 |
-| P4 | Agent Behavior Contract 与执行轨迹 |
-| P5 | 受保护的线上访问、监控、备份恢复和性能验收 |
+先审 [实施顺序与任务](docs/10-implementation-tasks.md)，再按 [单任务 Prompt](docs/11-vibe-coding-prompts.md) 授权。编号保留来源，优先级按用户验收顺序排列。
 
-## 架构与技术栈
+## 目标架构与技术栈
 
 Vue 3、TypeScript、Vite、Element Plus、Pinia、ECharts。后端采用 Python 3.12、uv、FastAPI、Pydantic 2、SQLAlchemy 2、PostgreSQL 17、Alembic、Celery、Redis。模型使用 OpenAI 兼容适配器，Judge 和 LangGraph 按阶段启用。部署使用 Docker Compose、Caddy 和 GitHub Actions。详见 [架构图](docs/03-architecture.md#目标架构) 与 [数据库 ER 图](docs/04-database-design.md#数据库-er-图)。
 

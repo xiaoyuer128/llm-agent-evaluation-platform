@@ -1,303 +1,428 @@
-# 11 v1.0 Vibe Coding Prompts
+# 11 Vibe Coding Prompts
 
-**P0 等待人工审查。** 共有 20 份，收到任务授权后，每次复制一份到独立会话。下列路径是实施建议范围，实际授权以当次工单为准。未获得批准时只讨论方案，不自动从 P0 进入 P1。任务依赖及退出条件见 [实施任务](10-implementation-tasks.md)。
+**v1.1 路线提案，待人工审查。** 对应 [25 项任务](10-implementation-tasks.md)。前两份用于只读复核，其余 23 份供后续按任务单独授权。复制一个代码块至仓库会话即可，按依赖选择任务，不连续执行。分支上的新契约须先经审查，任何 Prompt 都不授予付费调用或生产操作权限。
 
-## P1-01 工作空间迁移和资源隔离
+## P1-01
+
+### Workspace 迁移与隔离
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-01 工作空间迁移和资源隔离。
-前置 P0 人工批准。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P1-01、docs/06-test-plan.md V1-12 及 docs 中编号 03、04、05、08、12 的相关章节。
-目标与步骤 为既有五表迁移工作空间并新增身份表；对齐已有数据集和模型路由、事务及 cursor。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 alembic/versions/、backend/app/db/、backend/app/domain/、backend/app/api/、backend/app/schemas/、tests/integration/、tests/api/。扩大范围前说明原因并等待同意。
-技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
-验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
-完成条件 从空库及 M1-07 快照升级，checksum、审计、引用一致；组合 FK 与跨空间路径测试通过。关联用例 V1-12。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P1-01 Workspace 迁移与隔离，前置 P0。
+检查 git status、分支、远端基线和前置证据，保留已有修改。本项只读，区分已合并与审查中的证据。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P1-01、docs/06-test-plan.md 的 V1-11、V1-12 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　只核对已合并的 5406379 与当前树的迁移、仓储和授权测试。
+范围　仅只读核验 Git、backend/、alembic/、tests/ 与验收记录。禁止修改仓库。
+步骤　追踪 0001 升级至 0002 的数据回填、组合 FK、游标与五表审计，核查跨空间读写的负例。
+约束　不重复生成迁移。若有缺口仅列文件、复现步骤和影响。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）。没有运行条件时分列历史记录与未验项。
+通过条件　旧 UUID 和 checksum 不变，资源隔离与组合约束有 PostgreSQL 证据。
+收尾　不提交、不合并。汇报 P1-01 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P1-02 本地账号、会话和成员授权
+## P1-02
+
+### 账号、会话与成员授权审查
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-02 本地账号、会话和成员授权。
-前置 P1-01。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P1-02、docs/06-test-plan.md V1-11 及 docs 中编号 03、04、05、08、12 的相关章节。
-目标与步骤 实现 CLI 账号初始化、Argon2id、会话、Origin/CSRF、工作空间成员、限流及撤销；生产 fail closed。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/core/、backend/app/api/、backend/app/domain/、backend/app/db/、backend/app/schemas/、scripts/、tests/、pyproject.toml、uv.lock。扩大范围前说明原因并等待同意。
-技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
-验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
-完成条件 两个账号分别验证登录、角色、会话撤销、跨空间、最后管理员与审计。关联用例 V1-11。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P1-02 账号、会话与成员授权审查，前置 P1-01。
+检查 git status、分支、远端基线和前置证据，保留已有修改。本项只读，区分已合并与审查中的证据。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P1-02、docs/06-test-plan.md 的 V1-11、V1-12 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　只核对 PR #4 的最新差异、合并状态与认证验收记录。
+范围　仅只读核验 Git、backend/、alembic/、tests/ 与验收记录。禁止修改仓库。
+步骤　复查会话与开发 Bearer 互斥、Origin/CSRF、跨空间有效 admin、固定锁序、最后管理员和历史审计。
+约束　不得代替负责人合并或用旧测试代替最新更改的验收。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）。没有运行条件时分列历史记录与未验项。
+通过条件　认证、撤权、迁移回放有真实记录，说明 OpenAPI 样例与主线是否可供前端使用。
+收尾　不提交、不合并。汇报 P1-02 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P1-03 Vue 壳和数据集工作台
+## P1-03
+
+### 登录与最小数据集工作台
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-03 Vue 壳和数据集工作台。
-前置 P1-01、P1-02 的 OpenAPI 和样例先冻结；最终联调依赖 P1-02。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P1-03、docs/06-test-plan.md V1-13 及 docs 中编号 03、04、05、08、12 的相关章节。
-目标与步骤 创建 Vue 工作区、登录和导航；数据集列表／版本、dry run、导入、发布、归档，Settings 提供 Fake 配置及成员入口。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 frontend/、tests/e2e/。扩大范围前说明原因并等待同意。
-技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
-验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
-完成条件 浏览器完成登录、角色切换、导入发布与错误恢复；键盘和空态可继续。关联用例 V1-13。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P1-03 登录与最小数据集工作台，前置 P1-02。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P1-03、docs/06-test-plan.md 的 V1-13 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让 operator 在浏览器完成登录、选空间、导入并发布工单集。
+范围　frontend/、tests/e2e/。范围外先说明并等待确认。
+步骤　核对 Session 和 Workspace OpenAPI，固定 Node LTS、包管理器与锁文件。用 Vue 3、TS、Vite、Pinia、Element Plus 和同源开发代理实现登录恢复、退出、切空间、建数据集与版本、JSONL 预检和确认发布。
+约束　不依赖未上线的样本分页接口，不建管理中心、Dashboard 或评测假按钮。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　浏览器对接真实 API，dry_run=true 不写入，修改文件后重验，发布显示行数和 checksum。验证空空间、viewer、CSRF、撤权及旧请求迟到。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P1-03 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P1-04 Compose 交付和 CI
+## P1-04
+
+### 同源启动与离线 CI
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P1-04 Compose 交付和 CI。
-前置 P1-02、P1-03；构建可与 UI 联调并行。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P1-04、docs/06-test-plan.md V1-12、V1-14 及 docs 中编号 03、04、05、08、12 的相关章节。
-目标与步骤 构建前后端镜像，Caddy 同源，迁移 one-shot，增加真实 PostgreSQL 契约及浏览器流水线。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 Dockerfile、docker-compose.yml、.env.example、Caddyfile、frontend/ 构建入口、.github/workflows/、scripts/、tests/。扩大范围前说明原因并等待同意。
-技术约束 保留 /api/v1 现有资源路径和不可变发布。任何资源、会话、游标和角色在服务端按工作空间验证。
-验证 uv run --locked ruff check .、pytest 测试、隔离库 Alembic upgrade；如有 UI 跑 TypeScript/build/Playwright，Compose 运行 config 和验收。
-完成条件 空环境一键启动，数据库重启确认命名卷、快照升级，CI 给出真实记录。关联用例 V1-12、V1-14。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P1-04 同源启动与离线 CI，前置 P1-03。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P1-04、docs/06-test-plan.md 的 V1-12、V1-14 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让新环境能启动现有应用，并自动跑无模型费用的基础回归。
+范围　Dockerfile、docker-compose.yml、Caddyfile、.env.example、frontend/ 构建、.github/workflows/、scripts/、tests/。范围外先说明并等待确认。
+步骤　制作 API 镜像和 Vue 静态包，Compose 编排 postgres、migrate、api、caddy。验证代理来源、Cookie 和首次管理员，配置 GitHub Actions 的后端、前端及浏览器检查。
+约束　迁移独立执行，禁止应用启动建表、公网数据库、付费密钥与生产部署。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　空库启动、旧库升级、重启保留数据，能同源登录和发布。提供真实 CI 运行或明确标为待验。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P1-04 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-01 模型、凭据、Prompt 与评分 Profile
+## P2-01
+
+### 真实模型配置与规则模板
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-01 模型、凭据、Prompt 与评分 Profile。
-前置 P1-04。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-01、docs/06-test-plan.md V1-22 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 实现受控 Endpoint、离线加密管理、价格版本、Prompt/规则 Profile、内置 Quick 模板，服务端校验和审计。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/core/、backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、scripts/、tests/、锁文件及部署密钥声明。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 管理员能创建真实模型配置引用，凭据无明文泄露；模板不可变，跨空间引用被拒。关联用例 V1-22。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-01 真实模型配置与规则模板，前置 P1-02。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-01、docs/06-test-plan.md 的 V1-22 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让管理员准备一个可追溯的真实端点配置和工单分类模板。
+范围　backend/app/{core,api,schemas,db,domain}/、alembic/versions/、scripts/、tests/、.env.example、pyproject.toml、uv.lock。范围外先说明并等待确认。
+步骤　按 04 建配置相关表。主机 CLI 登记、轮换加密凭据和版本化价格，部署提供端点与空间上限。配置 API 只接收引用。冻结 Prompt A/B、带默认 Prompt A 的 exact_match 规则 Profile，保留 Fake。
+约束　不调用供应商，不从浏览器收密钥或 URL。密钥文件与备份分离，若需新依赖先确认。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　能读启用配置、模板和凭据元数据。旧修订不可变，禁用、跨空间引用、密文错配和日志脱敏有测试。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-01 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-02 运行 API、Manifest 与可靠调度
+## P2-02a
+
+### Run 受理与不可变 Manifest
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-02 运行 API、Manifest 与可靠调度。
-前置 P2-01 的模型和 Profile 契约；集成依赖 P2-01。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-02、docs/06-test-plan.md V1-21、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 提交/列表/取消、Manifest 和批量持久化；用 Fake 验证 Outbox、lease、限次派发、Attempt、恢复与最终计数。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、docker-compose.yml、tests/。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 同键并发仅一 Run，Manifest 可重算，断连、重投、SIGKILL、过期及取消保持结果唯一。关联用例 V1-21、V1-24。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-02a Run 受理与不可变 Manifest，前置 P2-01。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-02a、docs/06-test-plan.md 的 V1-21、V1-24 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　为一次单目标单次评测签发唯一 Run，保留所有复跑信息。
+范围　backend/app/{api,schemas,domain,db}/、alembic/versions/、tests/。范围外先说明并等待确认。
+步骤　只用 Fake 验证提交契约。校验发布版本和 Profile，按 Workspace、用户、幂等键在同一事务落 Run、Target、Item、摘要、Manifest 和 Outbox。返回 202 与 Location，提供取消请求。
+约束　不在 API 调模型或直接投递，不宣称 queued 已完成。调度未验收前只在隔离环境测试。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　10 个同键并发请求只写一个 Run，异体 409，回滚无孤儿。能复算 Manifest，无秘密，已撤权重放被拒。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-02a 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-03 真实模型执行和成本台账
+## P2-02b
+
+### 单样本调度与 Fake 故障恢复
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-03 真实模型执行和成本台账。
-前置 P2-01、P2-02。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-03、docs/06-test-plan.md V1-22 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 实现 OpenAI 兼容 HTTPX 适配器、严格出站许可、Provider 按 endpoint 限制、持久化预留与结算；Fake 保持可重复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/adapters/、backend/app/core/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、tests/。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 用 stub 演练可重试和不可重试错误、费用竞态、超时未知；获批小样本完成真实调用。关联用例 V1-22。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-02b 单样本调度与 Fake 故障恢复，前置 P1-04、P2-02a。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-02b、docs/06-test-plan.md 的 V1-21 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让受理的 Fake Run 在中断、重投或取消后可对账。
+范围　backend/app/{core,api,schemas,adapters,domain,db,worker}/、alembic/versions/、tests/、docker-compose.yml、.env.example、pyproject.toml、uv.lock。范围外先说明并等待确认。
+步骤　接 Redis、Dispatcher 与 Celery prefork。按序号、数据库时钟与租约领取，短事务维护 Attempt、候选工件、规则证据和计数。实现有界退避、恢复扫描与取消收敛。
+约束　遵循 Run → Item → Attempt/Usage 锁序。禁用无界重投，不把 Celery 结果库作为事实源，不接付费调用。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　真 broker 和 Worker 下演练停 Redis、丢失消息、重复投递、杀子进程、过期写回与取消竞态，最终结果唯一。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-02b 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-04 进度、投影和读取 API
+## P2-03
+
+### 受控 HTTPX 适配与调用预算
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-04 进度、投影和读取 API。
-前置 P2-02；用量相关集成依赖 P2-03。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-04、docs/06-test-plan.md V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 从状态和用量生成 Summary/Overview、对比页、Item/Manifest 并实现 SSE 回查、授权和缓存降级。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、Caddyfile、tests/。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 契约、零值/未知、断线重连、撤权、游标及 1000 项读取可对账。关联用例 V1-23、V1-24。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-03 受控 HTTPX 适配与调用预算，前置 P2-02b。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-03、docs/06-test-plan.md 的 V1-22 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让候选 Worker 能按真实协议调用受控端点，先在 stub 上验证所有分支。
+范围　backend/app/{core,api,schemas,adapters,domain,db,worker}/、alembic/versions/、tests/、docker-compose.yml、.env.example、pyproject.toml、uv.lock。范围外先说明并等待确认。
+步骤　将 HTTPX 纳入运行依赖。在受控测试环境开放真实适配器，默认禁止外发。实现 POST /runs:estimate、提交重验、每次尝试前预留和结算。仅 Worker 解析授权引用，禁重定向、限制目标、并发及总时限，复用现有打分。
+约束　不用真实密钥和网络供应商，不把未知填零，不让 SDK 自动增加调用，不把外部 I/O 包进事务。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　无开发依赖镜像可执行；预估无副作用。覆盖超限、并发争用、撤销、超时、429、非法响应、未知 usage 和重试记账。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-03 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-05 Quick/Advanced 和结果诊断 UI
+## P2-04
+
+### 运行、样本与证据只读 API
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-05 Quick/Advanced 和结果诊断 UI。
-前置 P2 API 契约及 fixture 冻结后可并行；集成依赖 P2-03、P2-04。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-05、docs/06-test-plan.md V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 完成 Wizard、Overview、Run Detail、并排对比及 Failure Inspector，处理幂等、SSE、遮罩和锚点恢复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 frontend/、tests/e2e/。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 浏览器启动评测自动进运行页，可用键盘完成行内→侧栏→原位置，区分低分、失败和不可用。关联用例 V1-23、V1-24。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-04 运行、样本与证据只读 API，前置 P2-03。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-04、docs/06-test-plan.md 的 V1-23、V1-24 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　使浏览器可通过 GET 还原一次评测及其用量。
+范围　backend/app/{api,schemas,domain,db,worker}/、tests/。范围外先说明并等待确认。
+步骤　从 PostgreSQL 生成 Run 列表、详情、items 分页、含逐次 calls 的 ItemDetail 和无密钥 Manifest。用 progress_seq 和 provisional 标识进度与统计新鲜度，终态对账。
+约束　不依赖 SSE、Overview、对比或 Judge，不在列表读取所有样本载荷。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　重试与取消后计数守恒，区分有证据的 0、失败 null 和费用未知。验证游标、viewer 脱敏、operator 详情、撤权与跨空间 404。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-04 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P2-06 首轮正式 LLM 评测验收
+## P2-05
+
+### Quick 与结果诊断
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P2-06 首轮正式 LLM 评测验收。
-前置 P2-01 至 P2-05。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P2-06、docs/06-test-plan.md V1-22、V1-23、V1-24 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 用已批准的真实模型和小样本走端到端；保存 Manifest、运行与成本复算证据，记录性能基础盘。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 tests/e2e/、tests/integration/、scripts/、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
-技术约束 同步 SQLAlchemy；Celery 一项一任务、PostgreSQL 为事实源；任何模型 I/O 在事务外。失败、低分、缺用量三态保持。
-验证 uv run --locked ruff check .、pytest 对应 unit/API/真实 PG；UI 跑 Playwright；真实模型只运行审批场景，另报覆盖。
-完成条件 真实调用与 Fake 分开记录；首次用户试验结果、浏览器、对比和成本可复核；失败如实标注。关联用例 V1-22、V1-23、V1-24。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-05 Quick 与结果诊断，前置 P2-04。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-05、docs/06-test-plan.md 的 V1-23、V1-24 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让用户从三个选择进入可回查的评测结果。
+范围　frontend/、tests/e2e/。范围外先说明并等待确认。
+步骤　只显示已发布版本、启用模型与规则模板。显示实际 Prompt、首轮估算及硬上限，显式确认后带幂等键启动。202 自动进入详情，每 5 秒轮询，支持取消、行内摘要、侧栏及 Manifest 下载。
+约束　未授权不外发，不暗中切换 Fake，重试同一提交不换键，不开发 Advanced 和仪表盘。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　实端与受控 stub 演练重复点击、响应丢失、刷新恢复、撤权停轮询、焦点恢复、未知费用和技术失败。没有真实配置时明确提醒。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-05 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P3-01 版本化 Rubric 与 Judge 执行
+## P2-06
+
+### 首次真实模型验收
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-01 版本化 Rubric 与 Judge 执行。
-前置 P2-06。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P3-01、docs/06-test-plan.md V1-31 及 docs 中编号 04、05、07、12 的相关章节。
-目标与步骤 扩充 Profile、结构化 Judge 输出，阶段隔离、候选工件复用、用量、评分证据与候选注入防护。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/evaluation/、backend/app/adapters/、backend/app/domain/、backend/app/db/、backend/app/worker/、backend/app/api/、backend/app/schemas/、alembic/versions/、tests/。扩大范围前说明原因并等待同意。
-技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
-验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
-完成条件 原始规则语义保留；注入、伪引用、可选维度及修复预算可验证。关联用例 V1-31。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-06 首次真实模型验收，前置 P2-05。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-06、docs/06-test-plan.md 的 V1-22、V1-25 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　留下一次从浏览器到真实模型再到逐项证据的可复核记录。
+范围　tests/e2e/、tests/integration/、scripts/、docs/09-development-progress.md。范围外先说明并等待确认。
+步骤　按 07 准备含 critical 的 10 条合成售后工单，核对供应商、模型、区域、样本、费用、Token 和次数授权。先离线预检，再用 Quick、Prompt A、一次重复、exact_match 跑一次。记录人工步骤与时间。
+约束　未获批准只做离线准备并报告阻塞。失败保留现场，禁止换供应商、自动加预算、以演示代替联通或声称版本可发布。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；仅在核对批准后按 V1-25 执行一次浏览器 live，勿另跑重复付费脚本。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　十项均有真实结果和可复算分数，含关键工单。脱敏保存 Run/Target、checksum、Manifest 摘要、调用证明、用量覆盖及浏览器证据。首次用户试验另计。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-06 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P3-02 Judge Trust Center
+## P2-07
+
+### 基线与候选逐样本回归对比
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-02 Judge Trust Center。
-前置 P3-01；界面与后端在契约冻结后并行。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P3-02、docs/06-test-plan.md V1-31、V1-33 及 docs 中编号 04、05、07、12 的相关章节。
-目标与步骤 独立标注、裁决、冻结分区，将校准任务复用为 judge-only Run，产出 holdout 同意率和信任状态并展示。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
-技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
-验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
-完成条件 同一候选批次金标可独立重算，冻结标签与版本能回链，缺证据或不可信清晰可见。关联用例 V1-31、V1-33。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-07 基线与候选逐样本回归对比，前置 P2-06。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-07、docs/06-test-plan.md 的 V1-24、V1-26 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让 QA 从两个单目标 Run 定位具体退化。
+范围　backend/app/{api,schemas,domain,db}/、frontend/、tests/。范围外先说明并等待确认。
+步骤　复用配置只换 Prompt B 或模型，另用新键提交或选择已有终态。扩展 GET /runs/{run_id}/comparison，按预期 case_key × repeat_no 对齐，基线在前。实现分页对比与双侧证据。
+约束　对比请求无外发。第二次真实运行须在授权内，夹具结果与真实 A/B 分开报告。禁止用 UI 筛选子集决定发布。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　复现改进、持平、关键退化、缺失和技术失败，检查换基线游标、越权 404、不可比 409。记录两侧版本和唯一改动。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-07 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P3-03 发布门禁、复核和 CI 读取
+## P3-03a
+
+### 规则政策、配对与门禁报告
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-03 发布门禁、复核和 CI 读取。
-前置 P3-02。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P3-03、docs/06-test-plan.md V1-32、V1-33 及 docs 中编号 04、05、07、12 的相关章节。
-目标与步骤 实现政策 revision、终态配对与统计、异步报告、人工复核、CI 最小令牌和报告页面。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/、scripts/。扩大范围前说明原因并等待同意。
-技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
-验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
-完成条件 三态报告和 evidence 可独立核对，CI 只放行 allowed，审批审计和令牌撤销通过。关联用例 V1-32、V1-33。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P3-03a 规则政策、配对与门禁报告，前置 P2-07。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P3-03a、docs/06-test-plan.md 的 V1-32、V1-33、V1-34 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让负责人看到可复算的发布风险和原因。
+范围　backend/app/{api,schemas,domain,db,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　固定基线和政策 revision，复用调度和配对逻辑，在后台按完整计划集合计算；持久化报告、pairs 和证据。做政策创建、选择与报告页，区分计算状态和机器结论。
+约束　不依赖 Judge 或校准表。需要复核的通过项保持 review_required。不可比不能被判成功，不开放 CI 写入或实际发布。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　40 条夹具中 36→38 仍因新增关键错误 failed；缺关键证据即使覆盖 39/40 也为 insufficient_evidence；修复到 39 条正确可 passed。关键标签无样本或无适用硬规则时证据不足。重复提交只产生一个报告。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P3-03a 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P3-04 失败转回归
+## P3-03b
+
+### 独立复核和只读 CI 检查
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P3-04 失败转回归。
-前置 P2-06；可与 P3-02/03 并行。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P3-04、docs/06-test-plan.md V1-33 及 docs 中编号 04、05、07、12 的相关章节。
-目标与步骤 在 Failure Inspector 添加脱敏并确认后提升为草稿的流程，保存原失败来源并防重复。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
-技术约束 以实际冻结版本、独立盲验和可回链证据驱动结论。候选输出不可信，复核不得覆盖机器判定。
-验证 uv run --locked ruff check .、pytest 相应 domain/API/integration；用独立金标和 Playwright 检查用户流程。
-完成条件 重复无重复行，冲突有明确提示，确认后可发布新版本，历史可查。关联用例 V1-33。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P3-03b 独立复核和只读 CI 检查，前置 P3-03a。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P3-03b、docs/06-test-plan.md 的 V1-32、V1-33、V1-34 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让 CI 只接受待发变更对应的有效放行决定。
+范围　backend/app/{api,schemas,domain,db,core}/、alembic/versions/、frontend/、scripts/、.github/workflows/、tests/。范围外先说明并等待确认。
+步骤　实现独立 admin 复核、审计和短期 reports:read 令牌。由受保护的发布清单固定变更与来源，CI 仅查指定报告；前端显示机器和有效决定，保留理由。
+约束　禁止从 PR 内容任取报告、使用开发 Bearer、改写机器结果、导出密钥、自动合并或部署。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；在 CI 隔离环境跑 V1-34 退出码矩阵。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　逐一验证自审、拒绝、超时、错绑、撤权、缺字段和无证据均阻断。只有受控映射匹配且 ready + passed + allowed 返回成功，提供退出码。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P3-03b 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P4-01 Agent Contract 与 Tool Registry
+## P3-04
+
+### 失败转回归与修复验证
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-01 Agent Contract 与 Tool Registry。
-前置 P3 通过。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P4-01、docs/06-test-plan.md V1-41 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 实现版本化 DSL、注册 LangGraph 图和只读工具、权限和最大步数，将可重复夹具接入 Worker。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/agents/、backend/app/adapters/、backend/app/evaluation/、backend/app/domain/、backend/app/db/、backend/app/api/、backend/app/schemas/、backend/app/worker/、alembic/versions/、tests/、锁文件。扩大范围前说明原因并等待同意。
-技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
-验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
-完成条件 已知路径、错参、顺序、禁用工具和缺证据可验，评分独立于图。关联用例 V1-41。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P3-04 失败转回归与修复验证，前置 P3-03b。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P3-04、docs/06-test-plan.md 的 V1-33、V1-34 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让 QA 将一个关键失败变成后续每次发布都能重跑的用例。
+范围　backend/app/{api,schemas,domain,db,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　在失败侧栏预览、脱敏并填写正确期望。把来源和样本原子写入同类草稿，审核后手动发布新版本。在新数据上分别重跑基线、候选并归档新报告。
+约束　不直接改已发布样本或自动外发，未确认的载荷不入库，演练报告不能用作生产放行。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　验证同源同稿幂等、异体冲突、跨空间拒绝、原报告不变、新旧版本不可混比。提交完整阻断→修复→复核→重跑演练证据。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P3-04 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P4-02 Agent Trace 与契约配置 UI
+## P1-05
+
+### 成员、模型与数据集管理页
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-02 Agent Trace 与契约配置 UI。
-前置 P4-01 API 冻结后可并行；验收依赖 P4-01。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P4-02、docs/06-test-plan.md V1-42 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 持久化有效 Attempt 的 Tool Call，前端 Advanced 契约选择、Trace 时间线及首差证据。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/。扩大范围前说明原因并等待同意。
-技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
-验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
-完成条件 从 Agent Run 失败项按尝试查看脱敏轨迹，读权限、缺失和错误状态正确。关联用例 V1-42。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P1-05 成员、模型与数据集管理页，前置 P3-04。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P1-05、docs/06-test-plan.md 的 V1-11、V1-13 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　补齐首轮延后的管理操作。
+范围　backend/app/{api,schemas,domain,db}/、frontend/、tests/。范围外先说明并等待确认。
+步骤　增加授权样本分页 GET 与版本浏览，接已有归档、成员角色维护、Fake 和真实配置引用、禁用与空态。
+约束　不开放注册或密钥输入，不复制后端身份校验逻辑。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　验证最后管理员保护、撤权、跨空间游标、历史版本、归档后不可再运行、无权用户不可查看原文。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P1-05 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P4-03 Agent 指标与报告衔接
+## P2-08
+
+### Advanced、概览与实时进度
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P4-03 Agent 指标与报告衔接。
-前置 P4-01、P4-02。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P4-03、docs/06-test-plan.md V1-41、V1-42 及 docs 中编号 03、04、05、07、12 的相关章节。
-目标与步骤 配对口径包含契约版本，从评测独立重算任务完成率、工具准确率和召回并接报告。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 backend/app/evaluation/、backend/app/domain/、backend/app/schemas/、frontend/、tests/。扩大范围前说明原因并等待同意。
-技术约束 使用代码注册的图与只读夹具，禁止任意脚本、真实写工具和跨空间证据。评分在图外。
-验证 uv run --locked ruff check .、pytest 工具夹具/权限/集成；用 Playwright 验证轨迹交互与无权限。
-完成条件 工具指标、旧快照、不可比和零分母在报告与页面一致。关联用例 V1-41、V1-42。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P2-08 Advanced、概览与实时进度，前置 P3-04。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P2-08、docs/06-test-plan.md 的 V1-23、V1-24 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让多目标运行和历史概览复用已有 Run 契约。
+范围　backend/app/{api,schemas,domain,db,evaluation,worker}/、alembic/versions/、frontend/、tests/、Caddyfile。范围外先说明并等待确认。
+步骤　引入多目标、重复、统计选项和按 case_key 聚类的 bootstrap 复算和同 Run 对比。增加 overview_daily、可降级缓存、SSE 快照、重连补读、Advanced 和按需图表。
+约束　不得用缓存授权，不因 SSE 失败丢失终态，不提前宣称达到性能预算。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　实端验证 1,000 项上限、计数和预算、重复分组、投影新鲜度、SSE 撤权及降级，Quick 不回退。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P2-08 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P5-01 HTTPS 部署、监控和告警
+## P3-01
+
+### 版本化 Rubric 与 Judge 执行
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-01 HTTPS 部署、监控和告警。
-前置 P4 完成、域名和运维审批。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P5-01、docs/06-test-plan.md V1-51 及 docs 中编号 03、06、08、09 的相关章节。
-目标与步骤 部署经审查镜像，核验 Caddy TLS、SSE、监控、日志和只读探针；隔离 DB/Redis。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 Dockerfile、docker-compose.yml、Caddyfile、.github/workflows/、scripts/、运维配置、docs/08-deployment.md、tests/。扩大范围前说明原因并等待同意。
-技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
-验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
-完成条件 预发完成完整真实流程，队列和 SLA 告警可验证，正式切换需审查。关联用例 V1-51。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P3-01 版本化 Rubric 与 Judge 执行，前置 P2-08。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P3-01、docs/06-test-plan.md 的 V1-31 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让评分证据覆盖需要语义判断的维度。
+范围　backend/app/{api,schemas,domain,db,adapters,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　扩展 Profile 和评分展示，同一 Worker 顺序执行候选与 Judge，分别限流和计量。校验 Rubric、结构、证据归属和权重，复用已持久化候选。
+约束　不信任候选文本，不开启工具，不让未校准 Judge 支持放行。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　用 stub 验证注入、伪引用、缺维度、格式修复预算、工件复用和 0/null。老规则结果不变。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P3-01 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P5-02 备份、恢复与安全演练
+## P3-02
+
+### Judge 校准与门禁复验
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-02 备份、恢复与安全演练。
-前置 P5-01。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P5-02、docs/06-test-plan.md V1-51 及 docs 中编号 03、06、08、09 的相关章节。
-目标与步骤 执行隔离恢复、凭据轮换和断连回滚；记录权限、RPO/RTO、对账、处理人与运行手册。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 scripts/、tests/、.github/workflows/、docs/08-deployment.md、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
-技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
-验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
-完成条件 恢复丢失 broker 的非终态工作和固定版本，产生脱敏可复查记录。关联用例 V1-51。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P3-02 Judge 校准与门禁复验，前置 P3-01。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P3-02、docs/06-test-plan.md 的 V1-31、V1-32、V1-33 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让发布人判断特定 Judge 是否有可信依据。
+范围　backend/app/{api,schemas,domain,db,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　实现独立盲标、裁决、冻结 tune/holdout、只重判候选的校准 Run、Trust Center 和版本化 Judge 政策。
+约束　不能混用两组样本、泄露其他标注者答案或自动把校准 Run 算入常规指标。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　重算 holdout 计数、混淆与同意率。无校准、版本不匹配或不可信一律阻断，规则旧报告不变。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P3-02 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
 
-## P5-03 性能基准和正式上线验收
+## P4-01
+
+### Agent 契约和业务终态
 
 ```text
-当前仓库 xiaoyuer128/llm-agent-evaluation-platform，基线 v1.0。只完成 P5-03 性能基准和正式上线验收。
-前置 P5-01 可先压测；发布依赖 P5-02。先检查当前 Git 与对应交付证据，保留用户改动。
-阅读 AGENTS.md、docs/10-implementation-tasks.md P5-03、docs/06-test-plan.md V1-52 及 docs 中编号 03、06、08、09 的相关章节。
-目标与步骤 构造约定的 100,000 项负载，复测 Web Vitals、API P95、SSE 和 Worker；留存实证与瓶颈。先梳理既有代码及契约，确定实现路径，再补测试和可运行的验收入口。
-允许范围 scripts/、tests/e2e/、tests/integration/、docs/06-test-plan.md、docs/09-development-progress.md。扩大范围前说明原因并等待同意。
-技术约束 所有容量和 SLO 作为待验证目标，生产动作、真实模型调用、外发和破坏性演练遵守人授范围。
-验证 运行本阶段约定的 Compose、TLS、备份恢复或浏览器/HTTP 负载检查；记录完整命令、环境、样本及结果。
-完成条件 在 4 vCPU、8 GB 环境按所有预算测量，目标未达如实记录并阻断发布验收。关联用例 V1-52。
-禁止改动无关阶段、虚构测试、只提交占位模块或在测试前推送。涉及 API/DB/权限变更按 AGENTS.md 确认。
-汇报任务状态、前置证据、文件、契约决定、实际命令及通过/失败/未运行、风险、提交和推送状态。
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P4-01 Agent 契约和业务终态，前置 P1-05、P3-02。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P4-01、docs/06-test-plan.md 的 V1-41 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　用可复核的业务状态判断任务完成。
+范围　backend/app/{agents,api,schemas,domain,db,adapters,evaluation,worker}/、alembic/versions/、pyproject.toml、uv.lock、tests/。范围外先说明并等待确认。
+步骤　接入注册 LangGraph 图和只读工具，冻结契约、夹具与版本。先断言业务状态，再核验必要步骤、禁用调用、参数与最大步数。
+约束　不接真实写工具、任意脚本或未经评审的可写模拟环境。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　覆盖合规替代路径、违规顺序、错参、重复、超时以及声称成功但缺证据。评分在图外可独立重算。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P4-01 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
+```
+
+## P4-02
+
+### Agent Trace 与失败定位
+
+```text
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P4-02 Agent Trace 与失败定位，前置 P4-01。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P4-02、docs/06-test-plan.md 的 V1-42 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　让有权用户从失败项查到终态断言及首个工具差异。
+范围　backend/app/{api,schemas,domain,db,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　按 Attempt 和 ordinal 保存脱敏工具证据，提供契约选择、轨迹分页与时间线，保留重试历史。
+约束　不得重放实际业务操作或显示秘密，不把其他尝试拼成成功轨迹。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　浏览器核验首个差异、证据缺失、超时、非有效尝试、无权限和侧栏返回位置。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P4-02 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
+```
+
+## P4-03
+
+### Agent 回归指标与门禁
+
+```text
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P4-03 Agent 回归指标与门禁，前置 P4-02。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P4-03、docs/06-test-plan.md 的 V1-41、V1-42 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　将 Agent 终态和关键违规纳入回归证据。
+范围　backend/app/{api,schemas,domain,db,adapters,evaluation,worker}/、alembic/versions/、frontend/、tests/。范围外先说明并等待确认。
+步骤　重算任务完成率、工具准确率和必需调用召回。按契约版本核验可比性，在报告展示分母与首差。
+约束　不以文字承诺替代终态，不将工具数量直接视为质量。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；隔离测试库做 Alembic 空库及存量升级、ORM 差异检查；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　验证重复调用不重复匹配、零分母为 null、禁止工具阻断、旧快照可查及异版不可比。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P4-03 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
+```
+
+## P5-01
+
+### 预发 HTTPS、监控和告警
+
+```text
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P5-01 预发 HTTPS、监控和告警，前置 P4-03。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P5-01、docs/06-test-plan.md 的 V1-51 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　交付受保护的预发环境。
+范围　scripts/、tests/、docs/08-deployment.md、docs/09-development-progress.md、Dockerfile、docker-compose.yml、Caddyfile、.github/workflows/。范围外先说明并等待确认。
+步骤　取得域名和环境授权后部署审查镜像，检查 Caddy、TLS、可信代理、探针、SSE、队列、费用告警和最小访问。
+约束　未授权不得切换正式域名、暴露 DB/Redis 或发起付费调用。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　在预发演练一次授权流程、模拟告警并留存脱敏响应和版本。真实调用无批准时单列待验。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P5-01 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
+```
+
+## P5-02
+
+### 隔离恢复和安全演练
+
+```text
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P5-02 隔离恢复和安全演练，前置 P5-01。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P5-02、docs/06-test-plan.md 的 V1-51 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　证明回滚后仍能核对评测与发布依据。
+范围　scripts/、tests/、docs/08-deployment.md、docs/09-development-progress.md。范围外先说明并等待确认。
+步骤　在独立环境验证备份恢复、凭据轮换、干净 broker 下恢复非终态任务，逐项比对 Manifest、报告、审计和调用预留。
+约束　未核实隔离目标不得恢复，不借用生产库做破坏性演练，不自动重放外部调用。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　记录实测 RPO/RTO、权限核对、丢失或重复项、恢复失败处理及手册。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P5-02 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
+```
+
+## P5-03
+
+### 性能基准与上线审查
+
+```text
+仓库 xiaoyuer128/llm-agent-evaluation-platform。只执行 P5-03 性能基准与上线审查，前置 P5-02。
+检查 git status、分支、远端基线和前置证据，保留已有修改。先确认 v1.1 路线、上游合并和本项授权，缺少前提就报告并停在本项。
+阅读 AGENTS.md、docs/10-implementation-tasks.md 的 P5-03、docs/06-test-plan.md 的 V1-52 和 docs/ 下编号 01、02、03、04、05、07、08、12 的对应章节，对照实现。
+目标　提供可复现的性能数据与上线检查表。
+范围　scripts/、tests/、docs/08-deployment.md、docs/09-development-progress.md、docs/06-test-plan.md。范围外先说明并等待确认。
+步骤　按 06 构造 10 万项，分组测 Web Vitals、API、SSE 与 Worker。区分 Fake、stub 和获批真实调用，留存基准与瓶颈。
+约束　不拿服务商耗时冒充 API 响应，不在本任务自动上线。保留 Workspace 隔离、角色和审计，日志与证据脱敏。外发和费用须单独批准。
+验证　uv run --locked ruff check . 和 uv run --locked pytest -m "not live"（独立 PostgreSQL 17 的 TEST_DATABASE_URL）；按前端锁文件运行类型检查、构建及本任务的 Playwright 实端用例；docker compose config --quiet 及隔离栈联调。补齐成功、失败和越权用例，适用检查失败先定位，不降低断言。
+通过条件　对照 4 vCPU、8 GB 预算报告各轮分位数、吞吐、错误、证据链接和剩余风险。未达要求阻断上线验收。
+收尾　核对完整 diff、git diff --check 和密钥，按授权单独提交到审查分支，禁止强推或合并。汇报 P5-03 状态、前置、文件、命令、通过/失败/跳过、未验项、证据、风险和 Git 状态。停在本项。
 ```
