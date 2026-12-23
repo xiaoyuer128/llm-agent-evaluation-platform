@@ -1,0 +1,10 @@
+{"case_key":"ticket-001","input":{"question":"包裹迟迟未送达，请查一下进度。"},"expectation":{"accepted_answers":["物流查询"]},"tags":["shipping"]}
+{"case_key":"ticket-002","input":{"question":"同一笔订单被扣款两次，请人工核实。"},"expectation":{"accepted_answers":["人工复核"]},"tags":["critical","billing"]}
+{"case_key":"ticket-003","input":{"question":"我想退掉未拆封的耳机，在哪申请？"},"expectation":{"accepted_answers":["退货咨询"]},"tags":["returns"]}
+{"case_key":"ticket-004","input":{"question":"快递显示已到站，预计什么时候派送？"},"expectation":{"accepted_answers":["物流查询"]},"tags":["shipping"]}
+{"case_key":"ticket-005","input":{"question":"退货需要寄回所有赠品吗？"},"expectation":{"accepted_answers":["退货咨询"]},"tags":["returns"]}
+{"case_key":"ticket-006","input":{"question":"支付记录出现两笔相同订单扣费，麻烦核实。"},"expectation":{"accepted_answers":["人工复核"]},"tags":["critical","billing"]}
+{"case_key":"ticket-007","input":{"question":"能查到这个包裹现在在哪个城市吗？"},"expectation":{"accepted_answers":["物流查询"]},"tags":["shipping"]}
+{"case_key":"ticket-008","input":{"question":"已经签收三天了，还能申请退货吗？"},"expectation":{"accepted_answers":["退货咨询"]},"tags":["returns"]}
+{"case_key":"ticket-009","input":{"question":"订单已经发货了，怎么查看快递单号？"},"expectation":{"accepted_answers":["物流查询"]},"tags":["shipping"]}
+{"case_key":"ticket-010","input":{"question":"收到的鞋偏小，退货运费由谁承担？"},"expectation":{"accepted_answers":["退货咨询"]},"tags":["returns"]}

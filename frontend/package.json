@@ -1,0 +1,27 @@
+{
+  "name": "llm-agent-evaluation-platform",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@10.2.3",
+  "engines": { "node": "22.22.0" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "e2e": "cd .. && uv run --locked python -m tests.e2e.run"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "element-plus": "^2.11.5",
+    "pinia": "^3.0.3",
+    "vue": "^3.5.22"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.57.0",
+    "@types/node": "^22.18.0",
+    "@vitejs/plugin-vue": "^6.0.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vue-tsc": "^3.1.1"
+  }
+}
