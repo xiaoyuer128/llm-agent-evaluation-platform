@@ -1,47 +1,101 @@
-# 10 P1–P5 实施任务
+# 10 实施任务与交付顺序
 
-**v1.0 计划 · 全部待实施。** P0 人工批准前仅可审阅文件。每个任务形成一个可审核提交，前置验收后才接入下游。实际范围以项目负责人当次授权为准，表中目录是后续建议边界。历史 M1-01 至 M1-07 已完成内容继续复用，见 [开发进度](09-development-progress.md)。
+**v1.1 路线提案，待人工审查。** 以 [仓库进度](09-development-progress.md) 为起点。P1-01 已合并，P1-02 在 PR #4，其余均未启动。仅据本页不能开工或调用供应商。
 
-## 执行顺序
+## 如何排期
 
-- P1 先冻结身份、工作空间 Header、现有兼容路径和错误模型。认证 API 与 Vue 壳可在示例通过契约检查后并行，真实联调先过授权和隔离测试，再验证部署。
-- P2 可并行开发配置、运行领域、读取契约和 UI。迁移串行合入，真实适配器与计费在运行骨架上接入，UI 用固定 OpenAPI 示例开发，最后由实端闭环阻断验收。
-- P3 先有 Judge 与评分证据，再做校准和门禁。Failure-to-Regression 独立实现。前后端复用冻结的状态、字段和样例。
-- P4 先通过契约与工具注册，再通过 Trace UI 和指标回归。P5 可并行筹备恢复和性能，正式上线依赖安全、恢复、容量和实际性能审查。
-
-## 任务和完成条件
-
-| 编号 | 交付 | 依赖与并行 | 实现内容 | 建议文件范围 | 验收和用例 |
-| --- | --- | --- | --- | --- | --- |
-| P1-01 | 工作空间迁移和资源隔离 | P0 人工批准 | 为既有五表迁移工作空间并新增身份表；对齐已有数据集和模型路由、事务及 cursor | alembic/versions/、backend/app/db/、backend/app/domain/、backend/app/api/、backend/app/schemas/、tests/integration/、tests/api/ | 从空库及 M1-07 快照升级，checksum、审计、引用一致；组合 FK 与跨空间路径测试通过（V1-12） |
-| P1-02 | 本地账号、会话和成员授权 | P1-01 | 实现 CLI 账号初始化、Argon2id、会话、Origin/CSRF、工作空间成员、限流及撤销；生产 fail closed | backend/app/core/、backend/app/api/、backend/app/domain/、backend/app/db/、backend/app/schemas/、scripts/、tests/、pyproject.toml、uv.lock | 两个账号分别验证登录、角色、会话撤销、跨空间、最后管理员与审计（V1-11） |
-| P1-03 | Vue 壳和数据集工作台 | P1-01、P1-02 的 OpenAPI 和样例先冻结；最终联调依赖 P1-02 | 创建 Vue 工作区、登录和导航；数据集列表／版本、dry run、导入、发布、归档，Settings 提供 Fake 配置及成员入口 | frontend/、tests/e2e/ | 浏览器完成登录、角色切换、导入发布与错误恢复；键盘和空态可继续（V1-13） |
-| P1-04 | Compose 交付和 CI | P1-02、P1-03；构建可与 UI 联调并行 | 构建前后端镜像，Caddy 同源，迁移 one-shot，增加真实 PostgreSQL 契约及浏览器流水线 | Dockerfile、docker-compose.yml、.env.example、Caddyfile、frontend/ 构建入口、.github/workflows/、scripts/、tests/ | 空环境一键启动，数据库重启确认命名卷、快照升级，CI 给出真实记录（V1-12、V1-14） |
-| P2-01 | 模型、凭据、Prompt 与评分 Profile | P1-04 | 实现受控 Endpoint、离线加密管理、价格版本、Prompt/规则 Profile、内置 Quick 模板，服务端校验和审计 | backend/app/core/、backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、scripts/、tests/、锁文件及部署密钥声明 | 管理员能创建真实模型配置引用，凭据无明文泄露；模板不可变，跨空间引用被拒（V1-22） |
-| P2-02 | 运行 API、Manifest 与可靠调度 | P2-01 的模型和 Profile 契约；集成依赖 P2-01 | 提交/列表/取消、Manifest 和批量持久化；用 Fake 验证 Outbox、lease、限次派发、Attempt、恢复与最终计数 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、docker-compose.yml、tests/ | 同键并发仅一 Run，Manifest 可重算，断连、重投、SIGKILL、过期及取消保持结果唯一（V1-21、V1-24） |
-| P2-03 | 真实模型执行和成本台账 | P2-01、P2-02 | 实现 OpenAI 兼容 HTTPX 适配器、严格出站许可、Provider 按 endpoint 限制、持久化预留与结算；Fake 保持可重复 | backend/app/adapters/、backend/app/core/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、tests/ | 用 stub 演练可重试和不可重试错误、费用竞态、超时未知；获批小样本完成真实调用（V1-22） |
-| P2-04 | 进度、投影和读取 API | P2-02；用量相关集成依赖 P2-03 | 从状态和用量生成 Summary/Overview、对比页、Item/Manifest 并实现 SSE 回查、授权和缓存降级 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、Caddyfile、tests/ | 契约、零值/未知、断线重连、撤权、游标及 1000 项读取可对账（V1-23、V1-24） |
-| P2-05 | Quick/Advanced 和结果诊断 UI | P2 API 契约及 fixture 冻结后可并行；集成依赖 P2-03、P2-04 | 完成 Wizard、Overview、Run Detail、并排对比及 Failure Inspector，处理幂等、SSE、遮罩和锚点恢复 | frontend/、tests/e2e/ | 浏览器启动评测自动进运行页，可用键盘完成行内→侧栏→原位置，区分低分、失败和不可用（V1-23、V1-24） |
-| P2-06 | 首轮正式 LLM 评测验收 | P2-01 至 P2-05 | 用已批准的真实模型和小样本走端到端；保存 Manifest、运行与成本复算证据，记录性能基础盘 | tests/e2e/、tests/integration/、scripts/、docs/09-development-progress.md | 真实调用与 Fake 分开记录；首次用户试验结果、浏览器、对比和成本可复核；失败如实标注（V1-22、V1-23、V1-24） |
-| P3-01 | 版本化 Rubric 与 Judge 执行 | P2-06 | 扩充 Profile、结构化 Judge 输出，阶段隔离、候选工件复用、用量、评分证据与候选注入防护 | backend/app/evaluation/、backend/app/adapters/、backend/app/domain/、backend/app/db/、backend/app/worker/、backend/app/api/、backend/app/schemas/、alembic/versions/、tests/ | 原始规则语义保留；注入、伪引用、可选维度及修复预算可验证（V1-31） |
-| P3-02 | Judge Trust Center | P3-01；界面与后端在契约冻结后并行 | 独立标注、裁决、冻结分区，将校准任务复用为 judge-only Run，产出 holdout 同意率和信任状态并展示 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/ | 同一候选批次金标可独立重算，冻结标签与版本能回链，缺证据或不可信清晰可见（V1-31、V1-33） |
-| P3-03 | 发布门禁、复核和 CI 读取 | P3-02 | 实现政策 revision、终态配对与统计、异步报告、人工复核、CI 最小令牌和报告页面 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、backend/app/worker/、alembic/versions/、frontend/、tests/、scripts/ | 三态报告和 evidence 可独立核对，CI 只放行 allowed，审批审计和令牌撤销通过（V1-32、V1-33） |
-| P3-04 | 失败转回归 | P2-06；可与 P3-02/03 并行 | 在 Failure Inspector 添加脱敏并确认后提升为草稿的流程，保存原失败来源并防重复 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/ | 重复无重复行，冲突有明确提示，确认后可发布新版本，历史可查（V1-33） |
-| P4-01 | Agent Contract 与 Tool Registry | P3 通过 | 实现版本化 DSL、注册 LangGraph 图和只读工具、权限和最大步数，将可重复夹具接入 Worker | backend/app/agents/、backend/app/adapters/、backend/app/evaluation/、backend/app/domain/、backend/app/db/、backend/app/api/、backend/app/schemas/、backend/app/worker/、alembic/versions/、tests/、锁文件 | 已知路径、错参、顺序、禁用工具和缺证据可验，评分独立于图（V1-41） |
-| P4-02 | Agent Trace 与契约配置 UI | P4-01 API 冻结后可并行；验收依赖 P4-01 | 持久化有效 Attempt 的 Tool Call，前端 Advanced 契约选择、Trace 时间线及首差证据 | backend/app/api/、backend/app/schemas/、backend/app/domain/、backend/app/db/、alembic/versions/、frontend/、tests/ | 从 Agent Run 失败项按尝试查看脱敏轨迹，读权限、缺失和错误状态正确（V1-42） |
-| P4-03 | Agent 指标与报告衔接 | P4-01、P4-02 | 配对口径包含契约版本，从评测独立重算任务完成率、工具准确率和召回并接报告 | backend/app/evaluation/、backend/app/domain/、backend/app/schemas/、frontend/、tests/ | 工具指标、旧快照、不可比和零分母在报告与页面一致（V1-41、V1-42） |
-| P5-01 | HTTPS 部署、监控和告警 | P4 完成、域名和运维审批 | 部署经审查镜像，核验 Caddy TLS、SSE、监控、日志和只读探针；隔离 DB/Redis | Dockerfile、docker-compose.yml、Caddyfile、.github/workflows/、scripts/、运维配置、docs/08-deployment.md、tests/ | 预发完成完整真实流程，队列和 SLA 告警可验证，正式切换需审查（V1-51） |
-| P5-02 | 备份、恢复与安全演练 | P5-01 | 执行隔离恢复、凭据轮换和断连回滚；记录权限、RPO/RTO、对账、处理人与运行手册 | scripts/、tests/、.github/workflows/、docs/08-deployment.md、docs/09-development-progress.md | 恢复丢失 broker 的非终态工作和固定版本，产生脱敏可复查记录（V1-51） |
-| P5-03 | 性能基准和正式上线验收 | P5-01 可先压测；发布依赖 P5-02 | 构造约定的 100,000 项负载，复测 Web Vitals、API P95、SSE 和 Worker；留存实证与瓶颈 | scripts/、tests/e2e/、tests/integration/、docs/06-test-plan.md、docs/09-development-progress.md | 在 4 vCPU、8 GB 环境按所有预算测量，目标未达如实记录并阻断发布验收（V1-52） |
-
-## 每阶段用户验收
-
-| 阶段 | 可运行的退出演示 | 证据 |
+| 顺序 | 先回答的问题 | 验收后保留什么 |
 | --- | --- | --- |
-| P1 | 在本机同源登录、访问有权空间、导入并发布数据，重启后可读 | V1-11–14 与 CI 产物 |
-| P2 | 浏览器用真实模型创建异步评测、察看进度、对比并检查失败，导出清单 | V1-21–24 与获批真实调用样本 |
-| P3 | 对独立金标校准 Judge，比较基线并审查门禁，将失败证据提升为草稿 | V1-31–33 与可复算报告 |
-| P4 | 使用 Agent Contract 验证用例，从失败打开轨迹和契约差异 | V1-41–42 与复算指标 |
-| P5 | 在已批准 HTTPS 地址运行，并演示可警报、可回退和可验证恢复 | V1-51–52 与测量／演练记录 |
+| 1 | 能否从浏览器完成一次真实评测？ | P2-06 的 10 项结果、费用复算与脱敏证明 |
+| 2 | 模型或 Prompt 改动导致哪些退化？ | P2-07 的基线、候选、差异样本和不可比原因 |
+| 3 | 新版本可否放行，失败会不会复发？ | P3-03a 的规则报告、P3-03b 的独立决定和 CI 退出码、P3-04 的新数据与双侧重跑 |
+| 4 | 还需哪些诊断能力，能否安全部署？ | 管理页、Advanced、SSE、可信 Judge、Agent 终态和预发记录各自验收 |
 
-覆写一次性初始化脚本、盲加业务文件、只通过 Mock、用文档性判断替代验收均不能作为退出。命令和验收入口见 [测试计划](06-test-plan.md)、[部署](08-deployment.md)。每项任务的可复制指令见 [Vibe Coding Prompts](11-vibe-coding-prompts.md)。
+```mermaid
+flowchart TD
+  A["审查路线与合并 P1-02"] --> B["P1-03 登录与导入发布"]
+  B --> C["P1-04 同源 Compose 与基础 CI"]
+  A --> D["P2-01 模型配置与模板"]
+  D --> E["P2-02a Run 与 Manifest"]
+  C --> F["P2-02b 可靠调度"]
+  E --> F
+  F --> G["P2-03 预算和协议 → P2-04 读取 → P2-05 Quick"]
+  G --> H["P2-06 获批真实验收"]
+  H --> I["P2-07 回归对比"]
+  I --> J["P3-03a 规则报告 → P3-03b 复核与 CI → P3-04 回归重跑"]
+  J --> K["P1-05 管理增强"]
+  J --> L["P2-08 高级体验 → P3-01 Judge → P3-02 校准"]
+  K --> M["P4 Agent → P5 上线审查"]
+  L --> M
+```
+
+- **按依赖开工。** P1-02 合并和本路线获批后，分别授权 P1-03、P2-01。单人按下表顺序，配置准备可利用等待浏览器或 CI 的时间。并行时隔离分支和工作目录，迁移按唯一 head 串行合入。前后端共享 OpenAPI 和固定样例；上游未验收时仅可同步契约，不把 Mock 当联调。
+- **保留任务号。** 原 P2-02 拆为 a/b，P3-03 拆为 a/b。原 P1-03 的管理页移至 P1-05；原 P2-04/05 的对比移至 P2-07，图表、Advanced 与 SSE 移至 P2-08。P3-03a 只接确定性规则，P3-02 在校准完成后补 Judge 政策。P1/P2/P3 的完整退出仍须补齐对应增强项。
+- **区分两类 CI。** P1-04 测平台自身，零付费调用。P3-03b 是被测应用的只读发布检查。外部审批、真实模型预算和正式部署分别授权，不允许工作流自动代替决定。
+
+## 历史交付与审查
+
+| 编号 | 可验收交付 | 依赖 | 本项范围 | 通过标准 | 用例 |
+| --- | --- | --- | --- | --- | --- |
+| [P1-01](11-vibe-coding-prompts.md#p1-01) | Workspace 迁移与隔离 | P0 | 只核对已合并的 5406379 与当前树的迁移、仓储和授权测试。 | 旧 UUID 和 checksum 不变，资源隔离与组合约束有 PostgreSQL 证据。 | V1-11、V1-12 |
+| [P1-02](11-vibe-coding-prompts.md#p1-02) | 账号、会话与成员授权审查 | P1-01 | 只核对 PR #4 的最新差异、合并状态与认证验收记录。 | 认证、撤权、迁移回放有真实记录，说明 OpenAPI 样例与主线是否可供前端使用。 | V1-11、V1-12 |
+
+## 第一优先 · 真实 Quick
+
+| 编号 | 可验收交付 | 依赖 | 本项范围 | 通过标准 | 用例 |
+| --- | --- | --- | --- | --- | --- |
+| [P1-03](11-vibe-coding-prompts.md#p1-03) | 登录与最小数据集工作台 | P1-02 | 让 operator 在浏览器完成登录、选空间、导入并发布工单集。 | 浏览器对接真实 API，dry_run=true 不写入，修改文件后重验，发布显示行数和 checksum。验证空空间、viewer、CSRF、撤权及旧请求迟到。 | V1-13 |
+| [P1-04](11-vibe-coding-prompts.md#p1-04) | 同源启动与离线 CI | P1-03 | 让新环境能启动现有应用，并自动跑无模型费用的基础回归。 | 空库启动、旧库升级、重启保留数据，能同源登录和发布。提供真实 CI 运行或明确标为待验。 | V1-12、V1-14 |
+| [P2-01](11-vibe-coding-prompts.md#p2-01) | 真实模型配置与规则模板 | P1-02 | 让管理员准备一个可追溯的真实端点配置和工单分类模板。 | 能读启用配置、模板和凭据元数据。旧修订不可变，禁用、跨空间引用、密文错配和日志脱敏有测试。 | V1-22 |
+| [P2-02a](11-vibe-coding-prompts.md#p2-02a) | Run 受理与不可变 Manifest | P2-01 | 为一次单目标单次评测签发唯一 Run，保留所有复跑信息。 | 10 个同键并发请求只写一个 Run，异体 409，回滚无孤儿。能复算 Manifest，无秘密，已撤权重放被拒。 | V1-21、V1-24 |
+| [P2-02b](11-vibe-coding-prompts.md#p2-02b) | 单样本调度与 Fake 故障恢复 | P1-04、P2-02a | 让受理的 Fake Run 在中断、重投或取消后可对账。 | 真 broker 和 Worker 下演练停 Redis、丢失消息、重复投递、杀子进程、过期写回与取消竞态，最终结果唯一。 | V1-21 |
+| [P2-03](11-vibe-coding-prompts.md#p2-03) | 受控 HTTPX 适配与调用预算 | P2-02b | 让候选 Worker 能按真实协议调用受控端点，先在 stub 上验证所有分支。 | 无开发依赖镜像可执行；预估无副作用。覆盖超限、并发争用、撤销、超时、429、非法响应、未知 usage 和重试记账。 | V1-22 |
+| [P2-04](11-vibe-coding-prompts.md#p2-04) | 运行、样本与证据只读 API | P2-03 | 使浏览器可通过 GET 还原一次评测及其用量。 | 重试与取消后计数守恒，区分有证据的 0、失败 null 和费用未知。验证游标、viewer 脱敏、operator 详情、撤权与跨空间 404。 | V1-23、V1-24 |
+| [P2-05](11-vibe-coding-prompts.md#p2-05) | Quick 与结果诊断 | P2-04 | 让用户从三个选择进入可回查的评测结果。 | 实端与受控 stub 演练重复点击、响应丢失、刷新恢复、撤权停轮询、焦点恢复、未知费用和技术失败。没有真实配置时明确提醒。 | V1-23、V1-24 |
+| [P2-06](11-vibe-coding-prompts.md#p2-06) | 首次真实模型验收 | P2-05 | 留下一次从浏览器到真实模型再到逐项证据的可复核记录。 | 十项均有真实结果和可复算分数，含关键工单。脱敏保存 Run/Target、checksum、Manifest 摘要、调用证明、用量覆盖及浏览器证据。首次用户试验另计。 | V1-22、V1-25 |
+
+## 第二优先 · 回归和发布
+
+| 编号 | 可验收交付 | 依赖 | 本项范围 | 通过标准 | 用例 |
+| --- | --- | --- | --- | --- | --- |
+| [P2-07](11-vibe-coding-prompts.md#p2-07) | 基线与候选逐样本回归对比 | P2-06 | 让 QA 从两个单目标 Run 定位具体退化。 | 复现改进、持平、关键退化、缺失和技术失败，检查换基线游标、越权 404、不可比 409。记录两侧版本和唯一改动。 | V1-24、V1-26 |
+| [P3-03a](11-vibe-coding-prompts.md#p3-03a) | 规则政策、配对与门禁报告 | P2-07 | 让负责人看到可复算的发布风险和原因。 | 40 条夹具中 36→38 仍因新增关键错误 failed；缺关键证据即使覆盖 39/40 也为 insufficient_evidence；修复到 39 条正确可 passed。关键标签无样本或无适用硬规则时证据不足。重复提交只产生一个报告。 | V1-32、V1-33、V1-34 |
+| [P3-03b](11-vibe-coding-prompts.md#p3-03b) | 独立复核和只读 CI 检查 | P3-03a | 让 CI 只接受待发变更对应的有效放行决定。 | 逐一验证自审、拒绝、超时、错绑、撤权、缺字段和无证据均阻断。只有受控映射匹配且 ready + passed + allowed 返回成功，提供退出码。 | V1-32、V1-33、V1-34 |
+| [P3-04](11-vibe-coding-prompts.md#p3-04) | 失败转回归与修复验证 | P3-03b | 让 QA 将一个关键失败变成后续每次发布都能重跑的用例。 | 验证同源同稿幂等、异体冲突、跨空间拒绝、原报告不变、新旧版本不可混比。提交完整阻断→修复→复核→重跑演练证据。 | V1-33、V1-34 |
+
+## 第三优先 · 扩展体验与能力
+
+| 编号 | 可验收交付 | 依赖 | 本项范围 | 通过标准 | 用例 |
+| --- | --- | --- | --- | --- | --- |
+| [P1-05](11-vibe-coding-prompts.md#p1-05) | 成员、模型与数据集管理页 | P3-04 | 补齐首轮延后的管理操作。 | 验证最后管理员保护、撤权、跨空间游标、历史版本、归档后不可再运行、无权用户不可查看原文。 | V1-11、V1-13 |
+| [P2-08](11-vibe-coding-prompts.md#p2-08) | Advanced、概览与实时进度 | P3-04 | 让多目标运行和历史概览复用已有 Run 契约。 | 实端验证 1,000 项上限、计数和预算、重复分组、投影新鲜度、SSE 撤权及降级，Quick 不回退。 | V1-23、V1-24 |
+| [P3-01](11-vibe-coding-prompts.md#p3-01) | 版本化 Rubric 与 Judge 执行 | P2-08 | 让评分证据覆盖需要语义判断的维度。 | 用 stub 验证注入、伪引用、缺维度、格式修复预算、工件复用和 0/null。老规则结果不变。 | V1-31 |
+| [P3-02](11-vibe-coding-prompts.md#p3-02) | Judge 校准与门禁复验 | P3-01 | 让发布人判断特定 Judge 是否有可信依据。 | 重算 holdout 计数、混淆与同意率。无校准、版本不匹配或不可信一律阻断，规则旧报告不变。 | V1-31、V1-32、V1-33 |
+| [P4-01](11-vibe-coding-prompts.md#p4-01) | Agent 契约和业务终态 | P1-05、P3-02 | 用可复核的业务状态判断任务完成。 | 覆盖合规替代路径、违规顺序、错参、重复、超时以及声称成功但缺证据。评分在图外可独立重算。 | V1-41 |
+| [P4-02](11-vibe-coding-prompts.md#p4-02) | Agent Trace 与失败定位 | P4-01 | 让有权用户从失败项查到终态断言及首个工具差异。 | 浏览器核验首个差异、证据缺失、超时、非有效尝试、无权限和侧栏返回位置。 | V1-42 |
+| [P4-03](11-vibe-coding-prompts.md#p4-03) | Agent 回归指标与门禁 | P4-02 | 将 Agent 终态和关键违规纳入回归证据。 | 验证重复调用不重复匹配、零分母为 null、禁止工具阻断、旧快照可查及异版不可比。 | V1-41、V1-42 |
+
+## 上线验收
+
+| 编号 | 可验收交付 | 依赖 | 本项范围 | 通过标准 | 用例 |
+| --- | --- | --- | --- | --- | --- |
+| [P5-01](11-vibe-coding-prompts.md#p5-01) | 预发 HTTPS、监控和告警 | P4-03 | 交付受保护的预发环境。 | 在预发演练一次授权流程、模拟告警并留存脱敏响应和版本。真实调用无批准时单列待验。 | V1-51 |
+| [P5-02](11-vibe-coding-prompts.md#p5-02) | 隔离恢复和安全演练 | P5-01 | 证明回滚后仍能核对评测与发布依据。 | 记录实测 RPO/RTO、权限核对、丢失或重复项、恢复失败处理及手册。 | V1-51 |
+| [P5-03](11-vibe-coding-prompts.md#p5-03) | 性能基准与上线审查 | P5-02 | 提供可复现的性能数据与上线检查表。 | 对照 4 vCPU、8 GB 预算报告各轮分位数、吞吐、错误、证据链接和剩余风险。未达要求阻断上线验收。 | V1-52 |
+
+## 需求与退出证据
+
+| 需求 | 首次可验收 | 后续补齐与回归 |
+| --- | --- | --- |
+| FR-01、FR-02 | P1-03 浏览器登录、切换与导入发布，P1-04 同源部署 | P1-05 的成员、归档和样本分页管理 |
+| FR-03、FR-05、FR-06 | P2-06 首次真实调用，提交、预算、版本、结果证据可对账 | P2-08 多目标与高级选项，P3-01 补 Judge 用量 |
+| FR-04 | P2-05 诊断，P2-07 双侧回归 | P2-08 概览、SSE 与多目标 |
+| FR-08、FR-09 | P3-03a、P3-03b、P3-04 跑完整个 V1-34 | P3-02 校准政策，P4-03 契约证据 |
+| FR-07、FR-10 | P3-01、P3-02 校准，P4-01 到 P4-03 业务终态与轨迹 | 对比版本差异，回归原规则政策 |
+| FR-11 | P5-01 到 P5-03 | 正式切换另行批准 |
+
+## 交付约束
+
+每行链接到同号 [Prompt](11-vibe-coding-prompts.md)，含实现步骤、建议文件范围和验证方式。用例由 [测试计划](06-test-plan.md) 分配，不能用一次通过覆盖后续扩展。每项留存起止 SHA、环境、脱敏证据、失败与未跑原因。缺少真实调用审批时停在离线验收，不以 202 或 Fake 证明真实运行。
+
+**审查重点**为首轮范围、两条并行路径、估算与跨 Run 契约、规则门禁先行和后置清单。业务阈值、外发范围与运行环境另见 [决策表](09-development-progress.md#待审查决策)。

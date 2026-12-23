@@ -1,17 +1,18 @@
 # 02 技术选型
 
-**v1.0 目标栈 · 按阶段交付。** 现有仓库的安装版本以 `uv.lock` 为准，新增依赖随实施提交锁定文件和兼容验证。
+**v1.1 路线提案 · 待人工审查。** 沿用 v1.0 技术栈，调整引入顺序。已锁依赖以 `uv.lock` 为准，新增依赖在对应任务中锁定并验证兼容性。以下时间点按[实施任务](10-implementation-tasks.md)解释，任务编号保留原阶段归属。
 
 | 边界 | 技术 | 首次交付 | 理由 |
 | --- | --- | --- | --- |
-| 浏览器 | Vue 3、TypeScript、Vite、Element Plus、Pinia | P1 | 组件复用、表单与虚拟表格；Pinia 存轻量客户端状态 |
-| 图表 | ECharts | P2 | 概览、对比和用量；图表模块按需加载 |
-| API | Python 3.12、uv、FastAPI、Pydantic 2、HTTPX | 已有基础，P1–P2 扩展 | OpenAPI、严格边界及可测试的同步适配器 |
-| 存储 | PostgreSQL 17、SQLAlchemy 2 同步 Session、psycopg 3、Alembic | 已有基础，P1 隔离迁移 | 单一业务事实源，支持组合外键、JSONB、事务及预聚合 |
-| 账号与凭据 | Argon2id 密码哈希、服务端不透明会话、AES-256-GCM 模型凭据加密 | P1、P2 | 复用 PostgreSQL，主密钥单独挂载，算法依赖在实施时锁定 |
-| 异步 | Celery Linux prefork、Redis broker 与可丢失缓存 | P2 | 进程级样本并行、多进程 Worker 与有界重试 |
-| AI | Fake（已有）、OpenAI 兼容 HTTPX（P2）、结构化 Judge（P3）、LangGraph+Tool Registry（P4） | 分阶段 | 同步协议统一结果、阶段用量、超时和错误 |
-| 自托管 | Docker、Compose、Caddy、GitHub Actions、pytest、Ruff；浏览器端采用 Playwright | 已有测试基础，P1–P5 扩展 | 同源代理、可重现镜像、本地与 CI 同一验证口径 |
+| 浏览器 | Vue 3、TypeScript、Vite、Element Plus、Pinia | P1-03 | 登录、空间切换、导入与发布先行，轻量状态按空间隔离 |
+| 图表 | ECharts | P2-08 | 首次结果和回归差异用表格与证据，后续概览图表按需加载 |
+| API | Python 3.12、uv、FastAPI、Pydantic 2 | 已有 | 复用 OpenAPI、输入校验、权限与错误结构 |
+| 存储 | PostgreSQL 17、SQLAlchemy 2 同步 Session、psycopg 3、Alembic | 已有，P1-01 已合并 | 单一业务事实源，组合外键、JSONB、事务及预聚合 |
+| 账号与凭据 | Argon2id、服务端会话、AES-256-GCM 模型凭据加密 | P1-02 账号待审，P2-01 计划加密 | 账号复用 PostgreSQL，凭据主密钥独立挂载 |
+| 异步 | Celery Linux prefork、Redis broker | P2-02b | 按样本并行、有界重试，P2-08 再用 Redis 辅助缓存和进度提示 |
+| 模型执行 | Fake（已有）、OpenAI 兼容 HTTPX | P2-03 用 stub 验证，P2-06 验收真实模型 | HTTPX 目前仅在开发依赖组，适配器交付时纳入运行依赖并验证无开发依赖的 Worker 镜像 |
+| 评测与发布 | 已有纯 Python 规则、版本化门禁、结构化 Judge、LangGraph 与 Tool Registry | P3-03a/b 先交付规则门禁，P3-01/02 再接 Judge，P4 扩展 Agent | 可核验的业务条件优先由确定性规则判定，校准后再让 Judge 参与发布 |
+| 自托管 | Docker Compose、Caddy、GitHub Actions、pytest、Ruff、Playwright | 已有 PostgreSQL Compose 与后端测试，P1-04 交付应用栈 | 同源代理、可重现镜像、本地与 CI 同一验证口径 |
 
 ## 技术决定
 
@@ -19,8 +20,9 @@
 - **ADR-02 PostgreSQL 为业务事实。** Redis 丢失可恢复，Celery 结果后端禁用。事务发件箱、执行租约、领取序号与唯一终态记录共同校验。
 - **ADR-03 按样本并行。** 一个 Celery 任务处理一个 RunItem，按候选→Judge 执行，分别限流、计量和归类错误。先以 2 个 Worker 子进程启动基准，是否增加到 4 个由实测决定。压测证明主要等待模型 I/O 且供应商有余量后才试验 `asyncio`。
 - **ADR-04 同源模块化单体。** Caddy 服务静态包并转发 API，API、迁移、Dispatcher 和 Worker 使用同一后端镜像。此版本选用单节点部署，不引入 Kubernetes、Kafka、微服务、独立 OLAP 或对象存储。
-- **ADR-05 渐进 UX 与延迟预算。** 列表采用游标分页、Element Plus 虚拟滚动、按需数据和可复用状态组件。SSE 推送进度，详情、证据和 Trace 单独加载。
-- **ADR-06 受控 Agent。** LangGraph 只编排注册图与工具，评分器独立运行。P4 使用确定性只读夹具，图及工具版本写入 Manifest。
+- **ADR-05 渐进 UX 与延迟预算。** P2-04 提供 Run 快照，Quick 客户端先轮询。P2-08 复用同一快照与进度序号接 SSE，保留轮询降级。列表采用游标分页、虚拟滚动和按需加载，详情、证据和 Trace 单独读取。
+- **ADR-06 受控 Agent。** LangGraph 只编排注册图与工具，评分器独立运行。P4 以只读夹具提供的可核验业务终态判定任务完成，另查必需或禁止的操作与参数；图及工具版本写入 Manifest。无生产写操作。
+- **ADR-07 先比较，再授权发布。** P2-07 复用同一评分器和快照按样本比较两次 Run。P3-03a 使用版本化政策计算报告，P3-03b 提供复核与只读 CI 判定。重用 PostgreSQL 和现有任务调度设计，不为报告另建队列系统。要求可信 Judge 的政策在校准能力可用前不得放行。
 
 ## P2 Celery 参数起点
 

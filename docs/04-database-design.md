@@ -1,6 +1,22 @@
 # 04 数据库设计
 
-**v1.0 · PostgreSQL 17。** P1-01 迁移 0002_p1_workspaces 建立空间隔离。P1-02 迁移 0003_p1_authentication 增加账号、Session、成员、登录限流和历史 Actor 映射。P2–P4 表按所属阶段交付。
+**v1.1 路线提案 · PostgreSQL 17 · 待审查。** P1-01 迁移 0002_p1_workspaces 建立空间隔离。P1-02 审查分支迁移 0003_p1_authentication 增加账号、Session、成员、登录限流和历史 Actor 映射。P2–P4 表按所属阶段交付。
+
+## 分批迁移与读取
+
+以下是目标结构。按任务交付最小变更，每次核对唯一 head、空库升级、前一版本带数据升级、组合外键反例和 schema readiness。禁止修改 0001–0003 历史迁移。
+
+| 任务 | 增量范围 | 验收重点 |
+| --- | --- | --- |
+| P2-01 | model_credentials、model_prices、prompt_versions、evaluation_profiles 及 model_configs 的凭据引用 | 旧 Fake 无凭据仍有效。模板默认 Prompt 与模型凭据必须同空间 |
+| P2-02a | runs、run_targets、run_items、experiment_manifests、run_summaries、outbox_events | 按幂等键一次提交，固定已解析版本，失败整批回滚 |
+| P2-02b | execution_attempts、candidate_artifacts、evaluation_results | Fake 全链可核对，过期写回不影响终态 |
+| P2-03 | usage_records 与 candidate_artifacts 的供应商元数据 | 估算不写库，预留与结算可按调用追溯 |
+| P2-04 至 P2-07 | 复用运行表和汇总索引 | 比较按预期样本全集连接两侧，防止错配目标或跨空间取数，避免逐样本查询 |
+| P3-03a | release_gate_policies、regression_reports、regression_report_pairs | 无 Judge 表也能生成规则报告，冻结政策与两侧证据 |
+| P3-03b / P3-04 | report_reviews、workspace_api_tokens / regression_promotions | 独立复核只追加，失败来源与草稿样本同事务 |
+| P2-08 / P3-01 / P3-02 | overview_daily 与统计选项（Manifest） / Judge 配置与评分字段 / 校准三表和 runs.purpose | 旧 Run 回填 evaluation，旧规则报告不变，校准不进入常规统计 |
+| P4-01 / P4-02 | agent_contract_versions 与 Run/Result 扩展 / tool_calls | 旧运行兼容，工具轨迹与尝试绑定 |
 
 ## 数据库 ER 图
 
@@ -26,6 +42,7 @@ erDiagram
     MODEL_CONFIGS ||--o{ MODEL_PRICES : priced_by
     WORKSPACES ||--o{ PROMPT_VERSIONS : owns
     WORKSPACES ||--o{ EVALUATION_PROFILES : owns
+    PROMPT_VERSIONS o|--o{ EVALUATION_PROFILES : defaults_candidate_prompt
     PROMPT_VERSIONS o|--o{ EVALUATION_PROFILES : supplies_rubric_prompt
     DATASET_VERSIONS ||--o{ RUNS : evaluates
     EVALUATION_PROFILES ||--o{ RUNS : grades
@@ -70,7 +87,7 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `workspaces` | id, slug, name, created_at；slug 唯一 |
 | `workspace_members` | workspace_id, user_id, role, created_at；组合 PK，角色 viewer/operator/admin；最后一个有效 admin 禁止移除、降级或禁用 |
 | `legacy_actor_mappings` | workspace_id, original_actor_id, source, migration_revision, mapped_at。组合主键为 (workspace_id,original_actor_id)，无 User 外键 |
-| `datasets` | id, workspace_id, name, kind, description, created_by, created_at, archived_at?；替换为 UNIQUE(workspace_id,name)，kind=llm/agent，P1 公开创建 llm |
+| `datasets` | id, workspace_id, name, kind, description, created_by, created_at, archived_at?；替换为 UNIQUE(workspace_id,name)，kind=llm/agent，现有 API 支持两类，首版 UI 只建 llm |
 | `dataset_versions` | id, workspace_id, dataset_id, version_no, status, checksum?, item_count, created_at, published_at?；UNIQUE(dataset_id,version_no)，draft/published，发布必填 checksum 和 published_at |
 | `dataset_items` | id, workspace_id, dataset_version_id, case_key, ordinal, input JSONB, expectation JSONB, tags text[], created_at；同版本 case_key 与 ordinal 各自唯一，ordinal 非负 |
 | `model_configs` | id, workspace_id, config_key, revision, kind, adapter_key, provider, model_name, provider_endpoint_ref, credential_ref?, credential_id?（P2）, parameters, created_at, disabled_at?；UNIQUE(workspace_id,config_key,revision)，P1 仅 Fake |
@@ -89,12 +106,12 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `model_credentials` | id, workspace_id, label, revision, ciphertext, nonce, key_version, revoked_at?, created_at, created_by；UNIQUE(workspace_id,label,revision)，每 key_version 的 nonce 唯一；密文含 AEAD tag，AAD 含 workspace_id、id、revision、用途 |
 | `model_prices` | id, workspace_id, model_config_id, pricing_version, currency, input_per_million, output_per_million, created_at；同配置版本唯一，不覆写 |
 | `prompt_versions` | id, workspace_id, prompt_key, revision, content, checksum, created_at；同 key revision 唯一、内容不可变 |
-| `evaluation_profiles` | id, workspace_id, profile_key, revision, kind, evaluator_config JSONB, judge_model_config_id?（P3）, judge_prompt_version_id?（P3）, created_at, disabled_at?；同空间 key+revision 唯一，修订不可覆写 |
-| `runs` | id, workspace_id, dataset_version_id, evaluation_profile_id, baseline_run_id?, created_by, idempotency_key, request_hash, status, repeat_count, total_items, budget_tokens?, budget_cost?, currency?, max_calls?, requested_concurrency, effective_concurrency, progress_seq, created_at, started_at?, finished_at?, cancel_requested_at?；UNIQUE(workspace_id,created_by,idempotency_key)。P3 加 purpose（evaluation/calibration），P4 加 agent_contract_version_id? |
+| `evaluation_profiles` | id, workspace_id, profile_key, revision, kind, evaluator_config JSONB, template_label?, default_prompt_version_id?, judge_model_config_id?（P3）, judge_prompt_version_id?（P3）, created_at, disabled_at?；同空间 key+revision 唯一，修订不可覆写 |
+| `runs` | id, workspace_id, dataset_version_id, evaluation_profile_id, baseline_run_id?, created_by, idempotency_key, request_hash, status, repeat_count, total_items, budget_tokens?, budget_cost?, currency?, max_calls?, requested_concurrency, effective_concurrency, progress_seq, created_at, started_at?, finished_at?, cancel_requested_at?；UNIQUE(workspace_id,created_by,idempotency_key)。P3-02 加 purpose（evaluation/calibration），P4 加 agent_contract_version_id? |
 | `run_targets` | id, workspace_id, run_id, model_config_id, prompt_version_id?, ordinal, execution_snapshot JSONB；同 Run ordinal 唯一，起步同一 Run 内模型配置唯一 |
 | `run_items` | id, workspace_id, run_id, run_target_id, dataset_version_id, dataset_item_id, repeat_no, status, attempt_count, dispatch_seq, available_at, dispatched_at?, redispatch_count, lease_token?, lease_until?, updated_at；UNIQUE(run_target_id,dataset_item_id,repeat_no)，组 FK 对齐 Run、Target、DatasetVersion、Item |
 | `execution_attempts` | id, workspace_id, run_item_id, attempt_no, stage, status, error_code?, started_at, ended_at?；同 Item attempt_no 唯一，复用工件的 attempt 仍独立 |
-| `candidate_artifacts` | run_item_id PK, workspace_id, source_attempt_id, output JSONB, finish_reason, latency_ms, created_at；source_attempt 与 Item 同属 |
+| `candidate_artifacts` | run_item_id PK, workspace_id, source_attempt_id, output JSONB, output_sha256, finish_reason, latency_ms, created_at；source_attempt 与 Item 同属。P2-03 加 provider_model?、seed_supported?、provider_request_ref?，后者仅存允许留存的脱敏关联标识 |
 | `evaluation_results` | run_item_id PK, workspace_id, attempt_id?, outcome, rule_score?, final_score?, weight_coverage?, error_code?, evidence JSONB, created_at；P3 加 judge_score?，P4 加 task_completed?；失败和取消 final_score 为空 |
 | `outbox_events` | id, workspace_id, run_item_id, dispatch_seq, available_at, publish_token?, publish_lease_until?, sent_at?, exhausted_at?, publish_attempts, last_error?；同 Item+dispatch_seq 唯一 |
 | `usage_records` | id, workspace_id, run_item_id, attempt_id, stage, call_no, reserved_tokens, reserved_cost, input_tokens?, output_tokens?, total_tokens?, input_cost?, output_cost?, currency, pricing_version, cost_status, latency_ms?, error_code?, created_at, settled_at?；UNIQUE(attempt_id,stage,call_no)，stage=candidate/judge/agent（P2/P3/P4），cost_status=reserved/calculated/unknown |
@@ -117,6 +134,8 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `report_reviews` | id, workspace_id, report_id, actor_id, decision, reason, request_id, created_at；append-only，decision=approved/rejected；不重写报告 |
 | `regression_promotions` | id, workspace_id, source_run_item_id, dataset_version_id, dataset_item_id, actor_id, created_at；同源项和目标草稿唯一，目标 case 与来源在同一事务 |
 | `workspace_api_tokens` | id, workspace_id, token_digest, name, scope, expires_at, revoked_at?, created_by；唯一摘要，P3 仅 reports:read |
+
+规则阶段用两组 `(workspace_id,run_id,target_id)` 组合外键锁定报告来源，对应 run_targets 增加 `(workspace_id,run_id,id)` 唯一键。report JSONB 固定政策修订、两份 Manifest 摘要、版本差异、指标、原因和可用证据引用。CI 的待发变更与报告 ID 绑定由受保护发布流程维护，CI Token 无写权限。新增校准或修订政策不得重算覆盖原报告。
 
 校准的源输出来自已提交候选工件；只重跑 Judge。报告终态指标、结论、复核和证据引用有独立记录。CI 读取结论时从报告和已验证的复核导出 effective_decision。任一跨工作空间来源不得插入。
 
