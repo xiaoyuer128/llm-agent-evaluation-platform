@@ -1,6 +1,6 @@
 # 04 数据库设计
 
-**v1.1 路线提案 · PostgreSQL 17 · 待审查。** P1-01 迁移 0002_p1_workspaces 建立空间隔离。P1-02 审查分支迁移 0003_p1_authentication 增加账号、Session、成员、登录限流和历史 Actor 映射。P2–P4 表按所属阶段交付。
+**v1.1 路线细化 · PostgreSQL 17 · 待审查。** P1-01 迁移 0002_p1_workspaces 建立空间隔离。主线 P1-02 迁移 0003_p1_authentication 增加账号、Session、成员、登录限流和历史 Actor 映射。P2–P4 表按所属阶段交付。
 
 ## 分批迁移与读取
 
@@ -15,7 +15,7 @@
 | P2-04 至 P2-07 | 复用运行表和汇总索引 | 比较按预期样本全集连接两侧，防止错配目标或跨空间取数，避免逐样本查询 |
 | P3-03a | release_gate_policies、regression_reports、regression_report_pairs | 无 Judge 表也能生成规则报告，冻结政策与两侧证据 |
 | P3-03b / P3-04 | report_reviews、workspace_api_tokens / regression_promotions | 独立复核只追加，失败来源与草稿样本同事务 |
-| P2-08 / P3-01 / P3-02 | overview_daily 与统计选项（Manifest） / Judge 配置与评分字段 / 校准三表和 runs.purpose | 旧 Run 回填 evaluation，旧规则报告不变，校准不进入常规统计 |
+| P2-08 / P3-01 / P3-02 | overview_daily 与统计选项（Manifest） / Judge 配置与评分字段 / 校准三表、政策的校准引用和 runs.purpose | 旧 Run 回填 evaluation，旧规则报告不变，校准不进入常规统计 |
 | P4-01 / P4-02 | agent_contract_versions 与 Run/Result 扩展 / tool_calls | 旧运行兼容，工具轨迹与尝试绑定 |
 
 ## 数据库 ER 图
@@ -62,6 +62,7 @@ erDiagram
     EVALUATION_PROFILES ||--o{ JUDGE_CALIBRATIONS : calibrates
     JUDGE_CALIBRATIONS ||--o{ JUDGE_CALIBRATION_CASES : splits
     JUDGE_CALIBRATION_CASES ||--o{ CALIBRATION_LABELS : reviewed_by
+    JUDGE_CALIBRATIONS o|--o{ RELEASE_GATE_POLICIES : pinned_by
     RELEASE_GATE_POLICIES ||--o{ REGRESSION_REPORTS : governs
     RUN_TARGETS ||--o{ REGRESSION_REPORTS : compared_with
     REGRESSION_REPORTS ||--o{ REPORT_REVIEWS : reviewed_by
@@ -108,8 +109,8 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `prompt_versions` | id, workspace_id, prompt_key, revision, content, checksum, created_at；同 key revision 唯一、内容不可变 |
 | `evaluation_profiles` | id, workspace_id, profile_key, revision, kind, evaluator_config JSONB, template_label?, default_prompt_version_id?, judge_model_config_id?（P3）, judge_prompt_version_id?（P3）, created_at, disabled_at?；同空间 key+revision 唯一，修订不可覆写 |
 | `runs` | id, workspace_id, dataset_version_id, evaluation_profile_id, baseline_run_id?, created_by, idempotency_key, request_hash, status, repeat_count, total_items, budget_tokens?, budget_cost?, currency?, max_calls?, requested_concurrency, effective_concurrency, progress_seq, created_at, started_at?, finished_at?, cancel_requested_at?；UNIQUE(workspace_id,created_by,idempotency_key)。P3-02 加 purpose（evaluation/calibration），P4 加 agent_contract_version_id? |
-| `run_targets` | id, workspace_id, run_id, model_config_id, prompt_version_id?, ordinal, execution_snapshot JSONB；同 Run ordinal 唯一，起步同一 Run 内模型配置唯一 |
-| `run_items` | id, workspace_id, run_id, run_target_id, dataset_version_id, dataset_item_id, repeat_no, status, attempt_count, dispatch_seq, available_at, dispatched_at?, redispatch_count, lease_token?, lease_until?, updated_at；UNIQUE(run_target_id,dataset_item_id,repeat_no)，组 FK 对齐 Run、Target、DatasetVersion、Item |
+| `run_targets` | id, workspace_id, run_id, model_config_id, prompt_version_id?, ordinal, execution_snapshot JSONB；同 Run ordinal 和模型配置各自唯一。P2-02a 建 UNIQUE(workspace_id,run_id,id) 供 Item 及后续报告引用 |
+| `run_items` | id, workspace_id, run_id, run_target_id, dataset_version_id, dataset_item_id, repeat_no, status, attempt_count, dispatch_seq, available_at, dispatched_at?, redispatch_count, lease_token?, lease_until?, updated_at；UNIQUE(run_target_id,dataset_item_id,repeat_no)，组合 FK 对齐 Run、Target、DatasetVersion、Item |
 | `execution_attempts` | id, workspace_id, run_item_id, attempt_no, stage, status, error_code?, started_at, ended_at?；同 Item attempt_no 唯一，复用工件的 attempt 仍独立 |
 | `candidate_artifacts` | run_item_id PK, workspace_id, source_attempt_id, output JSONB, output_sha256, finish_reason, latency_ms, created_at；source_attempt 与 Item 同属。P2-03 加 provider_model?、seed_supported?、provider_request_ref?，后者仅存允许留存的脱敏关联标识 |
 | `evaluation_results` | run_item_id PK, workspace_id, attempt_id?, outcome, rule_score?, final_score?, weight_coverage?, error_code?, evidence JSONB, created_at；P3 加 judge_score?，P4 加 task_completed?；失败和取消 final_score 为空 |
@@ -118,6 +119,8 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `experiment_manifests` | run_id PK, workspace_id, schema_version, sha256, manifest JSONB, created_at；固定版本和 snapshot，可导出，无凭据 |
 | `run_summaries` | run_id PK, workspace_id, counts JSONB, targets JSONB, source_seq, computed_at, provisional；counts 事务增量，指标异步刷新 |
 | `overview_daily` | workspace_id, utc_day, currency, run_counts, item_counts, usage_counters, quality_counters, computed_at；组合 PK；按 UTC 日投影，跨币种分开 |
+
+P2-02a 先建父表唯一键，再建 `run_items` 的三组组合外键。每组都以 workspace_id 开头。用 (run_id,run_target_id) 引用 run_targets 的 (run_id,id)，用 (run_id,dataset_version_id) 引用 runs 的 (id,dataset_version_id)，用 (dataset_version_id,dataset_item_id) 引用 dataset_items 的 (dataset_version_id,id)。缺少对应唯一键时在本次增量迁移补齐。同空间内错配目标或样本版本也必须被数据库拒绝。
 
 锁顺序为 Run → Item → Attempt/Usage，预算预留在 Run 锁内。所有租约判定在锁后取一次数据库 `clock_timestamp()`；`lease_until <= db_now` 过期，旧 Worker 写回必须令牌和序号匹配且未到期。`run_items.available_at` 控制执行领取，`outbox_events.available_at` 控制独立发布重试。候选工件在 Judge 前提交。调用超时/进程丢失保留预留。实际用量超预留记录并阻止新调用，未知费用或 Token 保持 NULL。货币不同的用量分组展示，单 Run 硬预算仅支持同一币种。
 
@@ -128,14 +131,16 @@ P1-01 将既有五张业务表回填到 legacy Workspace，保留主键、校验
 | `judge_calibrations` | id, workspace_id, source_run_id, source_target_id, evaluation_profile_id, execution_run_id?, status, trust_status?, thresholds JSONB, gold_hash?, metrics JSONB?, created_by, created_at；source 与 target 同属，唯一 execution_run |
 | `judge_calibration_cases` | id, workspace_id, calibration_id, source_run_item_id, split, locked_labels?, judge_evidence?；同校准源项唯一，split=tune/holdout；冻结后锁定标签 |
 | `calibration_labels` | id, workspace_id, calibration_case_id, actor_id, label_kind, decision, dimensions JSONB, reason, created_at；同 case/actor/kind 唯一，单 case 至多一条裁决，统计只用冻结时的标签 |
-| `release_gate_policies` | id, workspace_id, policy_key, revision, config JSONB, created_by, disabled_at?, created_at；同 key revision 唯一 |
+| `release_gate_policies` | id, workspace_id, policy_key, revision, config JSONB, created_by, disabled_at?, created_at；同 key revision 唯一。P3-02 再加 judge_calibration_id?，同空间引用冻结校准，规则政策为空 |
 | `regression_reports` | id, workspace_id, baseline_run_id, baseline_target_id, candidate_run_id, candidate_target_id, policy_id, status, verdict?, report JSONB?, lease_token?, lease_until?, dispatch_after, attempt_count, created_by, created_at；同目标对及 policy_id 唯一，到期报告索引，ready 时固定摘要和配对证据 |
-| `regression_report_pairs` | id, workspace_id, report_id, case_key, ordinal, repeat_no, baseline_item_id?, candidate_item_id?, score_delta?, verdict_change, reason_code；UNIQUE(report_id,case_key,repeat_no)，按 (workspace_id,report_id,ordinal,repeat_no,id) 游标查询，项引用约束到对应目标 |
+| `regression_report_pairs` | id, workspace_id, report_id, baseline_target_id, candidate_target_id, case_key, ordinal, repeat_no, baseline_item_id?, candidate_item_id?, score_delta?, verdict_change, reason_code；UNIQUE(report_id,case_key,repeat_no)，按 (workspace_id,report_id,ordinal,repeat_no,id) 游标查询，项引用约束到对应目标 |
 | `report_reviews` | id, workspace_id, report_id, actor_id, decision, reason, request_id, created_at；append-only，decision=approved/rejected；不重写报告 |
 | `regression_promotions` | id, workspace_id, source_run_item_id, dataset_version_id, dataset_item_id, actor_id, created_at；同源项和目标草稿唯一，目标 case 与来源在同一事务 |
 | `workspace_api_tokens` | id, workspace_id, token_digest, name, scope, expires_at, revoked_at?, created_by；唯一摘要，P3 仅 reports:read |
 
-规则阶段用两组 `(workspace_id,run_id,target_id)` 组合外键锁定报告来源，对应 run_targets 增加 `(workspace_id,run_id,id)` 唯一键。report JSONB 固定政策修订、两份 Manifest 摘要、版本差异、指标、原因和可用证据引用。CI 的待发变更与报告 ID 绑定由受保护发布流程维护，CI Token 无写权限。新增校准或修订政策不得重算覆盖原报告。
+规则阶段用两组 `(workspace_id,run_id,target_id)` 组合外键锁定报告来源，复用 P2-02a 的 run_targets 唯一键。P3-03a 的配对行用 `(workspace_id,report_id,baseline_target_id,candidate_target_id)` 引用报告的 `(workspace_id,id,baseline_target_id,candidate_target_id)`，两侧各用 `(workspace_id,对应 target_id,对应 item_id,repeat_no)` 引用 run_items 的 `(workspace_id,run_target_id,id,repeat_no)`。同次迁移补齐被引用的唯一键。缺失一侧仅该侧 item_id 可空，配对时按已发布数据复核 case_key 与 ordinal。
+
+report JSONB 固定政策修订、两份 Manifest 摘要、版本差异、指标、原因和可用证据引用。CI 的待发变更与报告 ID 绑定由受保护发布流程维护，CI Token 无写权限。新增校准或修订政策不得重算覆盖原报告。
 
 校准的源输出来自已提交候选工件；只重跑 Judge。报告终态指标、结论、复核和证据引用有独立记录。CI 读取结论时从报告和已验证的复核导出 effective_decision。任一跨工作空间来源不得插入。
 

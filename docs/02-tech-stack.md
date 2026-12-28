@@ -1,18 +1,20 @@
 # 02 技术选型
 
-**v1.1 路线提案 · 待人工审查。** 沿用 v1.0 技术栈，调整引入顺序。已锁依赖以 `uv.lock` 为准，新增依赖在对应任务中锁定并验证兼容性。以下时间点按[实施任务](10-implementation-tasks.md)解释，任务编号保留原阶段归属。
+**v1.1 路线细化 · 待人工审查。** 沿用 v1.0 技术栈，调整引入顺序。已锁依赖以 `uv.lock` 为准，新增依赖在对应任务中锁定并验证兼容性。以下时间点按[实施任务](10-implementation-tasks.md)解释，任务编号保留原阶段归属。
 
 | 边界 | 技术 | 首次交付 | 理由 |
 | --- | --- | --- | --- |
-| 浏览器 | Vue 3、TypeScript、Vite、Element Plus、Pinia | P1-03 | 登录、空间切换、导入与发布先行，轻量状态按空间隔离 |
+| 浏览器 | Vue 3、TypeScript、Vite、Element Plus、Pinia | P1-03 分支待验收 | 登录、空间切换、导入与发布先行，轻量状态按空间隔离 |
 | 图表 | ECharts | P2-08 | 首次结果和回归差异用表格与证据，后续概览图表按需加载 |
 | API | Python 3.12、uv、FastAPI、Pydantic 2 | 已有 | 复用 OpenAPI、输入校验、权限与错误结构 |
 | 存储 | PostgreSQL 17、SQLAlchemy 2 同步 Session、psycopg 3、Alembic | 已有，P1-01 已合并 | 单一业务事实源，组合外键、JSONB、事务及预聚合 |
-| 账号与凭据 | Argon2id、服务端会话、AES-256-GCM 模型凭据加密 | P1-02 账号待审，P2-01 计划加密 | 账号复用 PostgreSQL，凭据主密钥独立挂载 |
+| 账号与凭据 | Argon2id、服务端会话、AES-256-GCM 模型凭据加密 | P1-02 账号已合并，P2-01 计划加密 | 账号复用 PostgreSQL，凭据主密钥独立挂载 |
 | 异步 | Celery Linux prefork、Redis broker | P2-02b | 按样本并行、有界重试，P2-08 再用 Redis 辅助缓存和进度提示 |
 | 模型执行 | Fake（已有）、OpenAI 兼容 HTTPX | P2-03 用 stub 验证，P2-06 验收真实模型 | HTTPX 目前仅在开发依赖组，适配器交付时纳入运行依赖并验证无开发依赖的 Worker 镜像 |
 | 评测与发布 | 已有纯 Python 规则、版本化门禁、结构化 Judge、LangGraph 与 Tool Registry | P3-03a/b 先交付规则门禁，P3-01/02 再接 Judge，P4 扩展 Agent | 可核验的业务条件优先由确定性规则判定，校准后再让 Judge 参与发布 |
 | 自托管 | Docker Compose、Caddy、GitHub Actions、pytest、Ruff、Playwright | 已有 PostgreSQL Compose 与后端测试，P1-04 交付应用栈 | 同源代理、可重现镜像、本地与 CI 同一验证口径 |
+
+P1-03 分支的前端工具链为 Node.js 22.22.0、npm 10.2.3 及 `package-lock.json`。P1-04 以实际合入的版本构建并对照 [部署验收](08-deployment.md)，另验 Caddy 同源访问。
 
 ## 技术决定
 
