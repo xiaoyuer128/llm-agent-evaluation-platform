@@ -1,6 +1,6 @@
 # 12 产品体验与可视化
 
-**v1.1 路线提案，待人工审查。** 沿用 **Simple by Default. Powerful When Needed.** 以下均为待开发体验。浏览器路由与 [API 契约](05-api-design.md) 分列，业务 API 使用 `/api/v1` 前缀。
+**v1.1 路线细化，待人工审查。** 沿用 **Simple by Default. Powerful When Needed.** P1-03 工作台已有分支实现，待验收合并。其余页面为目标体验。浏览器路由与 [API 契约](05-api-design.md) 分列，业务 API 使用 `/api/v1` 前缀。
 
 ## 导航与首次流程
 
@@ -9,7 +9,7 @@
 | 交付节点 | 进入工作空间后 | 用户可验证的结果 |
 | --- | --- | --- |
 | P1-03 | 进入 Datasets | 校验、导入并发布 JSONL，看到版本号、样本数和 checksum |
-| P2-05 / P2-06 | 进入 Evaluation Runs，空态突出“开始首次评测” | 在获批真实端点上完成 Quick，能从一个样本查回输出、评分依据和调用记录 |
+| P2-05 / P2-06 | 进入 Evaluation Runs，空态突出“开始首次评测” | 先用 stub 验证交互，另在获批真实端点上完成 Quick，从样本查回输出、评分依据和调用记录 |
 | P2-07 | 从候选运行进入“与基线比较” | 对齐两次运行，看到退化、改善、缺失和执行错误，可返回原位置 |
 | P3-03a / P3-03b | 从比较页生成报告，在 Quality Reports 复查 | 依据版本化政策判断能否发布，独立复核与 CI 读取同一份报告 |
 | P3-04 | 从失败侧栏进入“加入回归集” | 确认脱敏内容后写入草稿，发布新版本并重跑两侧，保留原报告 |
@@ -32,7 +32,7 @@
 
 ## 2. Dataset Management · P1-03 / P1-05
 
-`/datasets`。P1-03 用列表、版本侧栏和上传区完成创建、校验、导入与发布。API `GET/POST /datasets`、`GET/POST /datasets/{dataset_id}/versions`、对应 `items:import?dry_run=true`、确认后 `items:import?dry_run=false` 和 `:publish`。校验显示通过行数或错误行号与字段，文件变更须重验。发布前确认草稿项数，发布后展示不可变版本并可带回 Quick（P2-05）。P1-05 补齐 `GET /datasets/{dataset_id}/versions/{version_id}/items` 历史原文分页和 `:archive` 管理入口。
+`/datasets`。P1-03 分支用列表、版本侧栏和上传区完成创建、校验、导入与发布。API `GET/POST /datasets`、`GET/POST /datasets/{dataset_id}/versions`、对应 `items:import?dry_run=true`、确认后 `items:import?dry_run=false` 和 `:publish`。校验显示通过行数或错误行号与字段，文件变更须重验。发布前确认草稿项数，发布后展示不可变版本并可带回 Quick（P2-05）。P1-05 补齐 `GET /datasets/{dataset_id}/versions/{version_id}/items` 历史原文分页和 `:archive` 管理入口。
 
 Loading 分区骨架与上传状态。Empty 区分没有数据集、没有版本和空草稿。Error 导入失败保留文件与错误位置，归档、并发发布冲突重新读版本。viewer 看元数据，operator 看原文、发布和归档。
 
@@ -45,7 +45,7 @@ Loading 分区骨架与上传状态。Empty 区分没有数据集、没有版本
 `/runs/new`。四步表单只收集三个选择，最后一步确认费用与执行条件。operator 可提交，viewer 仅浏览公开模板摘要。
 
 1. `GET /datasets` 和 `GET /datasets/{dataset_id}/versions` 只允许选未归档数据集的已发布版本。无版本时进入导入流程。
-2. `GET /model-configs` 选择一个启用的模型版本，明确标注“真实调用”或“Fake 演示”。缺少真实配置时提示联系管理员，无自动回退。
+2. `GET /model-configs` 选择一个启用的模型版本。`provider="fake"` 专标“Fake 演示”，受控真实配置提示外发与预算。离线 stub 环境须显著标记，执行后按目标快照核对。缺少真实配置时提示联系管理员，无自动回退。
 3. `GET /evaluation-profiles` 选择可用规则模板，显示规则名、默认 Prompt 版本及所需期望。无匹配模板时提示修正数据或联系管理员。
 4. 以一次重复的 `RunCreate` 请求 `POST /runs:estimate`，展示样本数、首轮 Token／调用次数／费用上界、币种和有效预算。说明估算不含重试且不预留费用。修改选择后重新估算，估算失败禁用提交。点击“开始评测”后携带 `Idempotency-Key` 调用 `POST /runs`，202 后进入 `/runs/{run_id}`，状态显示“已受理”。
 
@@ -68,8 +68,8 @@ Loading 下拉独立拉取，提交中禁用重复点击。Error 保留草稿，
 `/runs/{run_id}/compare` 以候选 Run 为入口。先验证真实模型或 Prompt 改动对同一批样本的影响，比较页只提供诊断。
 
 1. 从一次已完成的 Quick 选择“复用配置”，保留数据版本和评分模板，仅替换模型或已冻结的 Prompt（`GET /prompt-versions`）。重新估算，由用户确认后以新键提交。也可从 `GET /runs` 选取两次已有终态运行，显式确认基线和候选。
-2. `GET /runs/{run_id}/comparison` 传 `baseline_run_id`、`baseline_target_id`、`candidate_target_id`。按 `case_key × repeat_no` 对齐，左列基线、右列候选。分差为候选减基线，缺失或技术失败单独标示，排查关键退化时同时展示两侧状态与分数。点击单元格用所属 Run 的 `GET /runs/{run_id}/items/{item_id}` 取证。P2-08 多目标场景沿用同 Run 的 `target_ids` 模式。
-3. P3-03a 提供“生成发布报告”，带入两侧 Run 和 Target，要求用户确认政策。口径不符返回 409 `RUN_NOT_COMPARABLE` 时列出需核对的数据、评分和重复设置，引导以相同口径重跑。若通过报告页记录该组合，展示服务端的证据不足原因。
+2. `GET /runs/{run_id}/comparison` 传 `baseline_run_id`、`baseline_target_id`、`candidate_target_id`。按 `case_key × repeat_no` 对齐，左列基线、右列候选。分差为候选减基线，缺失或技术失败单独标示，同时展示两侧状态、分数与 `hard_gate_failed`。缺一侧有效分时不计算分差，比较页不判定政策违规。点击单元格用所属 Run 的 `GET /runs/{run_id}/items/{item_id}` 取证。P2-08 多目标场景沿用同 Run 的 `target_ids` 模式。
+3. P3-03a 提供“生成发布报告”，带入两侧 Run 和 Target，要求用户核对评测前固定的政策版本。口径不符返回 409 `RUN_NOT_COMPARABLE` 时列出需核对的数据、评分和重复设置，引导以相同口径重跑。若通过报告页记录该组合，展示服务端的证据不足原因。
 
 组件为固定样本列、可横向滚动的目标表、状态筛选和双列证据侧栏。Loading 保留行数占位。Empty 区分未完成、没有候选差异和不可配对。Error 对无权资源只提示不可访问。viewer 看摘要，operator 查看输出与证据并可发起重跑。
 
@@ -79,7 +79,7 @@ Run Detail 或 Comparison 内侧栏，URL 保留 `?item=<uuid>`，可深链。�
 
 行内展开默认一条，使用固定高度摘要区域，避免虚拟滚动跳动。打开侧栏保持列表筛选、分页、滚动锚点和触发元素。桌面侧栏约 480–640 px，窄屏可全宽，焦点进入侧栏，Esc 关闭并回到原按钮。URL 不存敏感字段。模型文本不直接渲染 HTML。键盘、触控均能打开摘要和详情。
 
-P3-04 “加入回归集”要求选择同空间、同类草稿，检查脱敏后的输入、正确期望、标签和 case_key。预览确认后才写入，重复提交显示原目标，冲突保留编辑内容。成功页提供来源链接和“查看草稿”。发布需另行确认，新版本 checksum 改变后提示在新版本上分别重跑基线和候选，再生成新报告。旧报告和旧版本保持原样。
+P3-04 “加入回归集”要求选择同空间、同类草稿，检查脱敏后的输入、正确期望、标签和 case_key。预览确认后才写入，重复提交显示原目标，冲突保留编辑内容。成功页提供来源链接和“查看草稿”。扩充原回归集时提示先在新草稿导入原集合，再用新 case_key 添加变体。发布需另行确认，新版本 checksum 改变后提示在新版本上分别重跑基线和候选，再生成新报告。旧报告和旧版本保持原样，审批不继承。
 
 ## 9. Agent Trace Viewer · P4
 
@@ -87,11 +87,11 @@ Failed Case Inspector 的 Trace 标签。优先展示只读夹具中的业务终
 
 ## 10. Judge Trust Center · P3-02
 
-`/quality/judges`。用户看模型、Prompt、Rubric 和有效校准，检查支持量、盲验覆盖、混淆矩阵和分歧。管理员建草稿、选冻结案例并启动校准，operator 独立标注和查看详情。API `GET/POST /judge-calibrations`、`GET /judge-calibrations/{id}`、`GET /judge-calibrations/{id}/cases`、`POST /judge-calibrations/{id}/labels`、`POST /judge-calibrations/{id}:start`。Loading 摘要优先；Empty 说明需先有持久候选和金标；Error 区分失败、证据不足和信任阈值未达，并显示安全诊断。viewer 读摘要，operator 标注，admin 冻结和裁决，独立标注前隐藏对方标签。
+`/quality/judges`。用户看模型、Prompt、Rubric 和有效校准，检查支持量、盲验覆盖、混淆矩阵和分歧。管理员建草稿、选冻结案例并启动校准，在新政策中明确绑定校准 ID，operator 独立标注和查看详情。API `GET/POST /judge-calibrations`、`GET /judge-calibrations/{id}`、`GET /judge-calibrations/{id}/cases`、`POST /judge-calibrations/{id}/labels`、`POST /judge-calibrations/{id}:start`。Loading 摘要优先；Empty 说明需先有持久候选和金标；Error 区分失败、证据不足和信任阈值未达，并显示安全诊断。viewer 读摘要，operator 标注，admin 冻结和裁决，独立标注前隐藏对方标签。
 
 ## 11. Release Gate Report · P3-03a / P3-03b
 
-`/quality/releases` 与 `/quality/releases/{id}`。P3-03a 先用确定性规则生成报告，无需等待 Judge。operator 确认基线、候选、政策版本并提交。API `GET /release-gate-policies`、`GET/POST /regression-reports`、`GET /regression-reports/{id}` 和 `GET /regression-reports/{id}/pairs`。首屏并列展示机器结论、有效发布决定和原因，再展示政策阈值、实际值、有效配对数／应配对数、关键退化及逐项证据。成本回链至两侧 Run。viewer 可读摘要，operator 可查看授权样本。
+`/quality/releases` 与 `/quality/releases/{id}`。P3-03a 先用确定性规则生成报告，无需等待 Judge。先由 admin 创建政策修订，发布负责人在候选执行前固定变更、基线与政策。operator 核对后提交报告。报告页按 policy_id 取历史修订，禁用的旧政策仍可查。API `GET/POST /release-gate-policies`、`POST /release-gate-policies/{policy_id}:disable`、`GET/POST /regression-reports`、`GET /regression-reports/{id}` 和 `GET /regression-reports/{id}/pairs`。首屏并列展示机器结论、有效发布决定和原因，再展示政策阈值、实际值、有效配对数／应配对数、关键退化及逐项证据。成本回链至两侧 Run。viewer 可读摘要，operator 可查看授权样本。
 
 | 页面状态 | 下一步 |
 | --- | --- |
@@ -101,7 +101,7 @@ Failed Case Inspector 的 Trace 标签。优先展示只读夹具中的业务终
 | `ready` + `failed` | 优先展示违反政策的样本，点击打开失败侧栏。即使均分提高，关键退化仍须处理 |
 | `ready` + `passed` | 单独显示 `effective_decision`，待复核或已拒绝均禁止放行 |
 
-P3-03b 接入 `POST /regression-reports/{id}/reviews`。按政策由独立 admin 复核，必须填写理由。提交后重读服务端决定，保留机器结论，人工不能覆盖失败或证据不足。CI 仅见最小决策字段，核对受控清单中的工作空间、报告与政策后仅接受 `ready + passed + allowed`。页面不触发实际部署。
+P3-03b 接入 `POST /regression-reports/{id}/reviews`。按政策由独立 admin 复核，必须填写理由。提交后重读服务端决定，保留机器结论，人工不能覆盖失败或证据不足。登记人员核对两侧版本与 Manifest 后，CI 仅见最小决策字段，核对受控清单中的工作空间、报告与政策后仅接受 `ready + passed + allowed`。页面不触发实际部署。
 
 ## 全局状态规范
 

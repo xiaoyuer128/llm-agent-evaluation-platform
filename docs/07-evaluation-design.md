@@ -1,6 +1,6 @@
 # 07 AI 评测方案
 
-**v1.1 路线提案 · 待审查。** 确定性规则已有。以下 Run、对比、报告、校准和 Agent 示例为计划与验收夹具，无实测结论。
+**v1.1 路线细化 · 待审查。** 确定性规则已有。以下 Run、对比、报告、校准和 Agent 示例为计划与验收夹具，无实测结论。
 
 ## 首次评测场景
 
@@ -18,6 +18,8 @@ P2-06 用一个经授权的 OpenAI 兼容端点和 10 条合成售后工单验�
 {"case_key":"ticket-009","input":{"question":"订单已经发货了，怎么查看快递单号？"},"expectation":{"accepted_answers":["物流查询"]},"tags":["shipping"]}
 {"case_key":"ticket-010","input":{"question":"收到的鞋偏小，退货运费由谁承担？"},"expectation":{"accepted_answers":["退货咨询"]},"tags":["returns"]}
 ```
+
+与 [P1-03 样例](https://github.com/xiaoyuer128/llm-agent-evaluation-platform/blob/03d824d72db5d11f2071208da1508368e4d8e80e/frontend/public/tickets.jsonl) 逐行一致。向空草稿按此顺序导入，ordinal 从 0 起，按 [发布算法](04-database-design.md#p1-身份与数据集) 离线复算的预期 checksum 为 `a0a8edca4a42d7aff6cf27b4f01bd746883944e308dc28b7cbf34a24f54e2934`。这是规范化样本数组的摘要。验收时核对实际发布值，改动样本或顺序后重新审查，不能沿用原授权。
 
 - Prompt A 固定系统指令“仅输出一个标签，取值为物流查询、退货咨询、人工复核。重复扣款转人工复核。”用户消息只含 question。Prompt B 改为“为工单分类。若重复扣款，选人工复核。只回复物流查询、退货咨询、人工复核中的一个标签。”标签、数据与评分规则不变。Quick 通过模板选定 A，P2-07 选择 B 后另建 Run。不得把期望答案或关键标签传给候选。
 - 冻结同一规则 Profile，`exact_match` 的 `required=true`、`hard_gate=true`、权重 1。适配器将返回文本交给已有评分器。答案正确计 1，错误计 0，超时或评分技术失败无分。硬规则只影响该样本的 final_score，发布政策单独按关键标签判断。
@@ -50,9 +52,9 @@ P2-03 的 `POST /runs:estimate` 使用与提交一致的限制和定价。P2 纯
 
 ## 跨运行诊断 P2-07
 
-显式指定同一工作空间的基线和候选 Run/Target，按数据版本的 `ordinal`、`repeat_no` 稳定展示。以应有的 `case_key × repeat_no` 全集为左侧，分别连接两组结果。不能只对成功样本做内连接。单项缺失返回 null，失败保留错误码。可比较的分差为候选减基线；负、正、零分别计 regression、improvement、unchanged，缺任一有效分为 missing。技术失败的原因和关键违规另外标注。
+显式指定同一工作空间的基线和候选 Run/Target，按数据版本的 `ordinal`、`repeat_no` 稳定展示。以应有的 `case_key × repeat_no` 全集为左侧，分别连接两组结果。不能只对成功样本做内连接。单项缺失返回 null，失败保留错误码。可比较的分差为候选减基线；负、正、零分别计 regression、improvement、unchanged，缺任一有效分为 missing。技术失败显示错误码，硬规则状态展示两侧的 `hard_gate_failed`。只有 P3-03a 报告才结合政策和样本标签认定关键违规。
 
-P2-07 只作诊断，口径不符返回 `409 RUN_NOT_COMPARABLE`。P3 可独立建立正式报告，对合法终态但不可比的两侧保存证据不足原因。两个请求都须先校验归属和权限。
+P2-07 先核对两侧数据 checksum、样本范围、重复数、评分实现、Profile 版本和统计设置。比较只作诊断，口径不符返回 `409 RUN_NOT_COMPARABLE`。P3 可独立建立正式报告，对合法终态但不可比的两侧保存证据不足原因。两个请求都须先校验归属和权限。
 
 ## Evidence-based Release Gate P3
 
@@ -70,7 +72,8 @@ P2-07 只作诊断，口径不符返回 `409 RUN_NOT_COMPARABLE`。P3 可独立�
 ### P3-03b 独立复核和 CI
 
 - 报告默认 `blocked`。只有 ready 且 passed 可进入决策。政策要求复核且未审为 `review_required`。独立 admin 不能是报告创建人或候选提交人。审批记录只追加，按 (created_at,id) 最新生效。拒绝为 blocked。通过且无需复核或已获批准为 `allowed`。失败和证据不足不接受放行。
-- 由受保护的发布流程登记待发变更标识、基线与候选 Run/Target、两份 Manifest 摘要、policy_id、workspace_id 和生成的 report_id，核对候选确属本次变更。平台代码 SHA 与被测应用版本分别记录。只读 CI 令牌无法生成报告或提供上述绑定，禁止从不受信的变更内容直接选报告。
+- 受保护的发布流程在候选执行前登记待发变更标识、workspace_id、基线 Run/Target、预期候选配置和 policy_id。区分被测应用的版本与评测平台的代码 SHA。待候选和报告生成，由有权读取报告及 Manifest 的负责人核对候选配置、两侧 Run/Target 和两份 Manifest 摘要，登记 report_id 并锁定清单。缺匹配证据时不得登记。
+- CI 以实际待发变更查受保护清单。令牌仅能在指定空间读取报告决策字段，不能自行推断两侧版本、读取 Manifest 或创建绑定。不采信来自 PR 的清单替换、报告 ID 或工作流参数。
 - CI 在有界等待内读取受控映射指定的报告，核对空间、报告与政策，且仅 `ready + passed + allowed` 返回成功。复核待定、撤权、超时、绑定错误及解析异常均阻断。重发前重新取决定。合成演练和 Fake 结果限定测试环境，禁止登记为生产发布证据。CI 只给检查结果，不直接部署。
 
 ### V1-34 发布演练
@@ -84,11 +87,15 @@ P2-07 只作诊断，口径不符返回 `409 RUN_NOT_COMPARABLE`。P3 可独立�
 | 修复关键项后新建运行 | 39/40 对 36/40，质量差 +0.075，无新增关键退化 | passed，review_required，独立批准后 allowed |
 | 仅使用首次 10 条 | 即使全部正确，最多 10 对，低于 30 | insufficient_evidence，不能为演示调低发布阈值 |
 
+构造方法供离线测试复用。用 `gate-001` 至 `gate-040` 作为稳定键，仅 001 为 critical。令基线错在 037–040，候选修复 037–039 但错在 001、040，修复版仅错在 040。缺证据用例单独移除候选 001 的结果，保留计划项。另测候选 001 有明确执行失败证据时配对覆盖同为 39/40，但关键退化为 1，其他条件满足时判 failed。两种情况都要阻断。
+
 ## Failure-to-Regression P3
 
 从失败侧栏带出来源 RunItem。用户脱敏并明确填写 input 与正确 expectation，选择可写同类草稿，先看新案例预览再提交。事务保存来源与新增项，重复提升返回原项；不同载荷报冲突。后续由数据集操作者按正常发布流程形成新版本。原失败记录和旧发布版本可追溯。
 
 若要增加失败案例的边界变体，先在新草稿导入原集合，再以新的唯一 case_key 提升变体。核对新增行与来源后发布新 checksum。基线和修复版须在新版本上分别重跑，再生成新报告，禁止拿旧基线和新样本直接比较。
+
+V1-34 用原 40 条和从 001 生成的脱敏边界变体 `gate-041`（同样带 critical）。两侧都正确处理新项，其他结果不变。新报告应为基线 37/41、修复版 40/41、覆盖 41/41、质量差 3/41、关键退化 0。要求复核的政策下，新报告达到 `ready + passed` 后先显示 `review_required`，独立批准并重新绑定后才可通过测试 CI。
 
 ## Judge Trust Center P3
 
@@ -97,7 +104,7 @@ P2-07 只作诊断，口径不符返回 `409 RUN_NOT_COMPARABLE`。P3 可独立�
 3. Judge 使用匿名候选、固定系统指令和独立证据索引。候选、参考和工具返回一律是不可信数据，无权限调用工具或访问秘密。响应使用 `{dimensions:[{name,score:int(0–4),reason:string(1–1000),evidence_refs:string[]}] }`，拒绝额外/重复/未知维度和越界。引用必须属于本样本，必需项有证据；只允许一次有预算的结构修复，仍失败为 `JUDGE_INVALID_OUTPUT`。可选缺失跳过，有效的 0–4 分除以 4 后独立归一。
 4. 输出 `trusted/untrusted/insufficient_evidence`，记录同意率、二分类混淆计数、维度差异、各切片配对支持量、缺失原因及有效样本数。二分类以所有必需维度 ≥ Profile 的 pass_raw 为 Judge 的接受判定，与冻结人工标签对比。默认提案 `min_holdout=30`、`min_agreement="0.80"`，待人工定标。未达到可判定样本数为证据不足，样本足够但未达到同意率为不可信。查看分歧并重新标注只作用于新校准，旧报告留存。
 
-校准完成前，含 Judge 的发布报告一律证据不足。P3-02 仅在 Judge、Rubric、Profile 和冻结金标版本匹配时允许可信 Judge 支持发布，固定校准 ID 与信任状态。校准变化后须更新政策修订并重新生成报告，不回写旧结论。
+校准完成前，含 Judge 的发布报告一律证据不足。P3-02 将 `judge_calibration_id` 固定在要求可信 Judge 的政策修订上，禁止自动选择最新校准。仅在 Judge、Rubric、Profile 和冻结金标版本匹配时允许可信 Judge 支持发布，固定校准 ID 与信任状态。校准变化后须更新政策修订并重新生成报告，不回写旧结论。
 
 ## Agent Behavior Contract Testing P4
 
